@@ -33,6 +33,10 @@ class ConvolutionalModel(nn.Module):
         )
 
     def forward(self, x):
+        # Pulses (N, M) or (N, 1, M)
+        if x.dim() == 2:
+            x = x[:, None, :]
+
         # Pass through convolutional blocks
         x = self.conv1(x)
         x = self.conv2(x)
@@ -64,18 +68,12 @@ class MLP_Torch(nn.Module):
         nn.init.normal_(self.dense3.weight, mean = 0.0, std = STD_INIT)
         nn.init.normal_(self.output.weight, mean = 0.0, std = STD_INIT)
   
-    def forward(self, input):
-        def forward_single(x):
-            x = F.leaky_relu(self.dense1(x))
-            x = F.leaky_relu(self.dense2(x))
-            x = F.leaky_relu(self.dense3(x))
-            x = F.softplus(self.output(x))
-            
-            return x
-        
-        out = forward_single(input)
-        return out
-    
+    def forward(self, x):
+        x = F.leaky_relu(self.dense1(x))
+        x = F.leaky_relu(self.dense2(x))
+        x = F.leaky_relu(self.dense3(x))
+        return F.softplus(self.output(x))
+
 
 #----------------------------------------------------------------------------------------------
 #----------------------------------------------------------------------------------------------

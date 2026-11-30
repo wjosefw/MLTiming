@@ -185,99 +185,35 @@ def simpsons_rule_array(y, h):
 #----------------------------------------------------------------------------------------------
 
 def normalize(data, method = 'standardization'):
-
-    if method not in ['min-max', 'max', 'standardization']:
-        raise ValueError("Invalid method. Choose from 'min-max', 'max', 'standardization'.")
-
-    if method == 'min-max':
-        if len(data.shape) == 3:
-            min_vals = np.min(data[:, :, 0], axis=0)
-            max_vals = np.max(data[:, :, 0], axis=0)
-            normalized_data_dec0 = (data[:, :, 0] - min_vals) / (max_vals - min_vals)
-            normalized_data_dec1 = (data[:, :, 1] - min_vals) / (max_vals - min_vals)
-            normalized_data = np.stack((normalized_data_dec0, normalized_data_dec1), axis=-1) # Concatenate the normalized channels back togethe
-            params = (min_vals, max_vals)   
-        
-        if len(data.shape) == 2:
-            max_vals = np.max(data, axis = 0)
-            min_vals = np.min(data, axis = 0)
-            normalized_data = (data - min_vals) / (max_vals - min_vals)
-            params = (min_vals, max_vals)   
-
-    elif method == 'max':
-        if len(data.shape) == 3:
-            max_vals = np.max(data[:, :, 0], axis=0)
-            params = max_vals
-            normalized_data_dec0 = data[:, :, 0] / max_vals
-            normalized_data_dec1 = data[:, :, 1] / max_vals
-            normalized_data = np.stack((normalized_data_dec0, normalized_data_dec1), axis=-1)
-        
-        if len(data.shape) == 2:
-            max_vals = np.max(data, axis=0)
-            params = max_vals
-            normalized_data = data / max_vals
-    
-    elif method == 'standardization':
-        if len(data.shape) == 3:
-            means = np.mean(data[:, :, 0], axis=0)
-            stds = np.std(data[:, :, 0], axis=0)
-            normalized_data_dec0 = (data[:, :, 0] - means) / stds
-            normalized_data_dec1 = (data[:, :, 1] - means) / stds
-            normalized_data = np.stack((normalized_data_dec0, normalized_data_dec1), axis=-1)
-            params = (means, stds)
-        
-        if len(data.shape) == 2:
-            means = np.mean(data, axis=0)
-            stds = np.std(data, axis=0)
-            normalized_data = (data - means) / stds
-            params = (means, stds)
-
-    
-    return normalized_data, params
-
-def normalize_given_params(data, params, channel=0, method='standardization'):
     """
-    Normalize the given data using the specified method and parameters.
+    Normalise features per feature by statistics of the data (of channel 0 for (N, F, Nc) data,
+    applied to every channel): 'min-max' to [0, 1] by (min, max), 'standardization' by (mean, std).
 
-    Parameters:
-    data (array-like): The input data array with shape (N, M, Nc), where N is the number of events,
-                       M is the number of time points, and Nc is the number of channels.
-    params (tuple): A tuple containing the parameters needed for normalization. For 'min-max' method,
-                    it should be (min_values, max_values). For 'standardization' method, it should be 
-                    (mean_values, std_devs). Both min_values and max_values, or mean_values and std_devs should have 
-                    lengths equal to M (second dimension of data).
-    channel (int): The channel to normalize. Defaults to 0.
-    method (str): The normalization method to use. Choose from 'min-max' or 'standardization'. Defaults to 'standardization'.
-
-    Returns:
-    array-like: The normalized data array with the same shape as the input data.
-    
-    Raises:
-    ValueError: If the method is not one of 'min-max' or 'standardization'.
-    ValueError: If params is not a tuple with two elements.
-    ValueError: If the lengths of params[0] and params[1] do not match the second dimension (M) of data.
+    data: (N, F) or (N, F, Nc). Returns the normalised data (same shape) and the params, a tuple of
+    two (F,) arrays for normalize_given_params.
     """
-    
-    
-    if method not in ['min-max', 'standardization']:
+    if method not in ('min-max', 'standardization'):
         raise ValueError("Invalid method. Choose from 'min-max' or 'standardization'.")
-    
-    # Check if params is a tuple and has two elements
+    ref = data if data.ndim == 2 else data[:, :, 0]
+    params = (ref.min(axis = 0), ref.max(axis = 0)) if method == 'min-max' else (ref.mean(axis = 0), ref.std(axis = 0))
+    return normalize_given_params(data, params, method = method), params
+
+
+def normalize_given_params(data, params, method = 'standardization'):
+    """
+    Normalise data (N, F) or (N, F, Nc) by the params of normalize (every channel alike):
+    (data - min) / (max - min) for 'min-max', (data - mean) / std for 'standardization'.
+    """
+    if method not in ('min-max', 'standardization'):
+        raise ValueError("Invalid method. Choose from 'min-max' or 'standardization'.")
     if not isinstance(params, tuple) or len(params) != 2:
         raise ValueError("Params must be a tuple with two elements.")
-    
-    if len(params[0]) != data.shape[1] or len(params[1]) != data.shape[1]:
+    a, b = (np.asarray(p, dtype = np.float64) for p in params)
+    if len(a) != data.shape[1] or len(b) != data.shape[1]:
         raise ValueError("Length of params[0] and params[1] must match the second dimension (axis = 1) of data.")
-    
-    # Create a copy of the original data to avoid modifying it
-    data_copy = np.copy(data)
-    
-    if method == 'min-max':
-        normalized_data = (data_copy[:, :, channel] - params[0]) / (params[1] - params[0])
-    elif method == 'standardization':
-        normalized_data = (data_copy[:, :, channel] - params[0]) / params[1]
-
-    return normalized_data
+    if data.ndim == 3:
+        a, b = a[:, None], b[:, None]
+    return (data - a) / (b - a if method == 'min-max' else b)
 
 #----------------------------------------------------------------------------------------------
 #----------------------------------------------------------------------------------------------
@@ -318,11 +254,12 @@ def edge_level_seen(pulses, time_step, after, delay_time, fraction = 0.1, n_max 
     after / delay_time for pulses of another shape. pulses: max-normalised full waveforms (N, M)."""
 
     x = np.asarray(pulses[:n_max], dtype = np.float64)
+    cross = threshold_crossing(x, fraction)                       # in samples, as the crop (anchor rule)
+    x, cross = x[np.isfinite(cross)], cross[np.isfinite(cross)]
     rows = np.arange(len(x))
-    i = np.maximum((x > fraction).argmax(1), 1)
-    frac = (fraction - x[rows, i - 1]) / (x[rows, i] - x[rows, i - 1])
+    frac = cross - np.floor(cross)                                # crossing past the edge sample
     t = np.arange(0, 3, 0.01)                                     # ns after the crossing
-    pos = np.minimum((i - 1 + frac)[:, None] + t[None] / time_step, x.shape[1] - 1.001)
+    pos = np.minimum(cross[:, None] + t[None] / time_step, x.shape[1] - 1.001)
     k = np.floor(pos).astype(int)
     edge = np.median(x[rows[:, None], k] * (1 - (pos - k)) + x[rows[:, None], k + 1] * (pos - k), 0)
     rng = np.random.default_rng(seed)
@@ -376,7 +313,7 @@ def threshold_crossing(pulses, threshold, anchor = 0.5):
 #----------------------------------------------------------------------------------------------
 #----------------------------------------------------------------------------------------------
 
-def calculate_slope_y_intercept(vector, time_step, threshold = 0.1, anchor = 0.5):
+def leading_edge_time(vector, time_step, threshold = 0.1, anchor = 0.5):
     """
     Leading-edge time (ns from the first sample): where the pulse crosses `threshold` on its rising
     edge (threshold_crossing, anchor rule), linearly interpolated. NaN where there is no crossing.

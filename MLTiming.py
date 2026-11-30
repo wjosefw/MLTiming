@@ -73,11 +73,8 @@ if model_type in ['KAN','MLP']:
     M_Val = momentos(val, order = moments_order)
 
     # Normalize moments
-    M_Train, params =  normalize(M_Train, method = normalization_method)
-
-    M_Val_channel0 =  normalize_given_params(M_Val, params, channel = 0, method = normalization_method)
-    M_Val_channel1 =  normalize_given_params(M_Val, params, channel = 1, method = normalization_method)
-    M_Val = np.stack((M_Val_channel0, M_Val_channel1), axis = -1)
+    M_Train, params = normalize(M_Train, method = normalization_method)
+    M_Val = normalize_given_params(M_Val, params, method = normalization_method)
 
     # Create Dataloaders
     train_loader = create_dataloaders(M_Train, REF_train, batch_size = batch_size, shuffle = True)
@@ -116,7 +113,7 @@ print(f"Total number of parameters: {count_parameters(model)}")
 optimizer = torch.optim.AdamW(model.parameters(), lr = learning_rate)
 
 # Execute train loop
-val = train_loop(model, optimizer, train_loader, val_loader, EPOCHS = epochs, model_name = model_name, model_dir = MODEL_SAVE_DIR, figure_dir = FIGURES_DIR, model_type = model_type, metadata = metadata)
+val = train_loop(model, optimizer, train_loader, val_loader, EPOCHS = epochs, model_name = model_name, model_dir = MODEL_SAVE_DIR, figure_dir = FIGURES_DIR, metadata = metadata)
 
 # -------------------------------------------------------------------------
 # ------------------------------ RESULTS ----------------------------------

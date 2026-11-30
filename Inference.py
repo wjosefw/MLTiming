@@ -8,7 +8,7 @@ matplotlib.use('Agg')                 # figures are saved, never shown
 import matplotlib.pyplot as plt
 
 # Import functions
-from functions import (set_seed, momentos, normalize_given_params,
+from functions import (momentos, normalize_given_params,
                        extract_signal_window_by_fraction, select_channel,
                        calculate_gaussian_center, plot_gaussian, get_gaussian_params)
 from Models import build_model
@@ -19,12 +19,9 @@ parser.add_argument('--data', type = str, required = True, help = 'Path to data 
 parser.add_argument('--checkpoint', type = str, required = True, help = 'Path to a checkpoint saved by train_loop (its `<checkpoint>.json` metadata sidecar is loaded automatically)')
 parser.add_argument('--checkpoint2', type = str, required = False, help = 'Path to a second checkpoint (detector 1). If given, both channels of --data are inferred and the coincidence time resolution is reported')
 parser.add_argument('--channel', type = int, required = False, help = 'Detector channel to select if --data has shape (N, M, 2) and --checkpoint2 is not given')
-parser.add_argument('--seed', type = int, default = 42, help = 'Random seed')
 parser.add_argument('--output', type = str, default = 'output_timing.txt', help = 'Path to write the predicted timestamps (or TOF, in coincidence mode) to; the histogram is saved next to it as <output>.png')
 parser.add_argument('--nbins', type = int, default = 51, help = 'Number of histogram bins for the prediction/TOF histograms')
 args = parser.parse_args()
-
-set_seed(args.seed)
 
 # -------------------------------------------------------------------------
 # ---------------------------- PREDICT ------------------------------------
@@ -51,14 +48,12 @@ def predict(checkpoint_path, pulses):
     model.eval()
 
     with torch.no_grad():
-        if metadata['model_type'] == 'CNN':
-            pred = model(torch.tensor(crops[:, None, :]))
-        elif metadata['model_type'] == 'MLPWAVE':
+        if metadata['model_type'] in ('CNN', 'MLPWAVE'):
             pred = model(torch.tensor(crops))
         else:   # MLP, KAN: on the normalised moments of the crop
-            moments = momentos(crops[:, :, None], order = metadata['moments_order'])
+            moments = momentos(crops[:, :, None], order = metadata['moments_order'])[:, :, 0]
             params = (np.array(metadata['normalization_params_min']), np.array(metadata['normalization_params_max']))
-            moments = normalize_given_params(moments, params, channel = 0, method = metadata['normalization_method'])
+            moments = normalize_given_params(moments, params, method = metadata['normalization_method'])
             pred = model(torch.tensor(moments).float())
 
     # Back on the record: the network's time is up to a constant of its own, so the edge sample is enough
@@ -81,7 +76,7 @@ if args.data.endswith('.npz'):
     data = data['data']
 
 if args.checkpoint2 is None:
-    pulses = select_channel(data, channel = args.channel) if data.ndim == 3 else data
+    pulses = select_channel(data, channel = args.channel)
     print('Number of events to infer:', pulses.shape[0])
     times = predict(args.checkpoint, pulses)
 
