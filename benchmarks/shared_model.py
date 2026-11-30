@@ -91,19 +91,29 @@ def summarize(folder):
     rows = [json.load(open(p)) for p in sorted(glob.glob(os.path.join(folder, 'seed*_*.json')))]
     by = {v: {r['seed']: r for r in rows if r['variant'] == v} for v in VARIANTS}
     seeds = sorted(set.intersection(*(set(by[v]) for v in VARIANTS if by[v])))
-    print(f'{folder}: seeds {seeds}')
-    print('| Variant | CTR, whole test set (ps) | CTR, mean of 10 subsets (ps) | vs separate, paired (ps) | Offset (ps) |')
-    print('|---|---|---|---|---|')
+    paper = all('paper_protocol_mean_ps' in r for r in rows)
+    print(f'{folder}: seeds {seeds}; ± is the standard deviation over seeds, the paired difference ± its standard error')
+    print('| Variant | CTR, whole test set (ps) | CTR, mean of 10 subsets (ps) | vs separate, paired (ps) |'
+          + (' Paper protocol (ps) | vs separate, paired (ps) |' if paper else '') + ' Offset (ps) |')
+    print('|---|---|---|---|' + ('---|---|' if paper else '') + '---|')
+
+    def column(v, key):
+        values = np.array([by[v][s][key] for s in seeds])
+        diff = values - np.array([by['separate'][s][key] for s in seeds])
+        paired = '' if v == 'separate' else f'{diff.mean():+.1f} ± {diff.std(ddof = 1) / np.sqrt(len(diff)):.1f}'
+        return f'{values.mean():.1f} ± {values.std(ddof = 1):.1f}', paired
+
     for v in VARIANTS:
         if not by[v]:
             continue
-        ctr = np.array([by[v][s]['ctr_ps'] for s in seeds])
-        sub = np.array([by[v][s]['subsets_mean_ps'] for s in seeds])
+        ctr, ctr_paired = column(v, 'ctr_ps')
+        sub = np.mean([by[v][s]['subsets_mean_ps'] for s in seeds])
         off = np.array([by[v][s]['offset_ps'] for s in seeds])
-        diff = ctr - np.array([by['separate'][s]['ctr_ps'] for s in seeds])
-        paired = '' if v == 'separate' else f'{diff.mean():+.1f} ± {diff.std(ddof = 1) / np.sqrt(len(diff)):.1f}'
-        print(f'| {v} | {ctr.mean():.1f} ± {ctr.std(ddof = 1):.1f} | {sub.mean():.1f} | {paired} | '
-              f'{off.mean():.0f} ± {off.std(ddof = 1):.0f} |')
+        cells = [v, ctr, f'{sub:.1f}', ctr_paired]
+        if paper:
+            cells += list(column(v, 'paper_protocol_mean_ps'))
+        cells.append(f'{off.mean():.0f} ± {off.std(ddof = 1):.0f}')
+        print('| ' + ' | '.join(cells) + ' |')
 
 
 if __name__ == '__main__':
