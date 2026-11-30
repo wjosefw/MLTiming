@@ -1,6 +1,6 @@
 """Training settings: defaults here, overridden by a YAML file (configs/default.yaml) and command-line flags."""
 import math
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import dataclass, field, fields
 
 import yaml
 
@@ -39,9 +39,6 @@ class Config:
     def after(self):
         """Crop samples from the edge sample on (5 at 0.2 ns)."""
         return math.ceil(self.after_ns / self.time_step - 1e-9)
-
-    def to_dict(self):
-        return asdict(self)
 
 
 def load_config(path = None, **overrides):

@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from mltiming.analysis import coincidence_resolution, ctr_subsets, fit_gaussian
+from mltiming.analysis import coincidence_resolution, fit_gaussian
 from mltiming.traditional import cfd_time, leading_edge_time
 
 from conftest import delay, make_pulses
@@ -18,7 +18,6 @@ def test_coincidence_resolution_finds_a_large_offset():
     offset, fit = coincidence_resolution(tof)
     assert offset == pytest.approx(17.4, abs = 0.01)
     assert fit.fwhm == pytest.approx(2.35482 * 0.12, rel = 0.03)
-    assert ctr_subsets(tof, subsets = 5).shape == (5,)
 
 
 def test_leading_edge_time_in_ns():

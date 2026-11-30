@@ -131,10 +131,3 @@ def plot_coincidence(tof, nbins = 51, range = 0.6, label = None, color = None):
     text = f'CTR {1000 * fit.fwhm:.1f} ps' if label is None else f'{label}: CTR {1000 * fit.fwhm:.1f} ps'
     plot_gaussian(tof, offset - fit.x0, nbins = nbins, range = range, label = text, color = color)
     return offset, fit
-
-
-def ctr_subsets(tof, subsets = 10, nbins = 51, range = 0.6):
-    """CTR FWHM (ns) of each of `subsets` consecutive equal parts of tof, as an array."""
-    size = len(tof) // subsets
-    return np.array([coincidence_resolution(tof[i * size:(i + 1) * size], nbins = nbins, range = range)[1].fwhm
-                     for i in np.arange(subsets)])

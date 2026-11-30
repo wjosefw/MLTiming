@@ -1,8 +1,7 @@
 import os
 import numpy as np
-from torch.utils.data import Dataset
 
-class Datos_LAB_GFN(Dataset):
+class Datos_LAB_GFN:
     """
     Dataset for Time-of-Flight (TOF) measurements acquired by the Nuclear Physics Group at UCM (Spain).
     Encapsulates loading and processing logic for experimental data acquired at different detector positions.
