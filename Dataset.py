@@ -21,33 +21,34 @@ class Datos_LAB_GFN(Dataset):
         self.Theoretical_TOF = self.step_size * self.positions  # Theoretical TOF shifts in ns based on positions
         self.data_dir = data_dir  # Directory with .npz data files
 
-    def load_test_data(self):
+    def load(self, split = 'test'):
         """
-        Load test data files for all predefined positions.
+        Data of every position, concatenated in position order: the files Na22_norm_pos{i}_{split}.npz
+        (pos_min_{|i|} for negative positions). split: 'test' or 'val_FS'.
 
-        Returns:
-        - np.ndarray: Concatenated data array from all available test files.
-
-        Raises:
-        - ValueError: If no test files could be loaded from the specified directory.
+        Raises ValueError if no file could be loaded from data_dir.
         """
-        data_dict = {}
-
+        data = []
         for i in self.positions:
-            filename = f"Na22_norm_pos{i}_test.npz" if i >= 0 else f"Na22_norm_pos_min_{abs(i)}_test.npz"
+            filename = f"Na22_norm_pos{i}_{split}.npz" if i >= 0 else f"Na22_norm_pos_min_{abs(i)}_{split}.npz"
             filepath = os.path.join(self.data_dir, filename)
-
             if os.path.exists(filepath):
-                data_dict[i] = np.load(filepath, mmap_mode="r")["data"]
+                data.append(np.load(filepath, mmap_mode="r")["data"])
             else:
                 print(f"Warning: {filepath} not found.")
-
-        if data_dict:
-            self.data = np.concatenate(list(data_dict.values()), axis=0)
-            return self.data
-        else:
+        if not data:
             raise ValueError("No valid data files found!")
-    
+        self.data = np.concatenate(data, axis=0)
+        return self.data
+
+    def load_test_data(self):
+        """Test data of every position (load('test'))."""
+        return self.load('test')
+
+    def load_FS_data(self):
+        """Full-statistics validation data of every position (load('val_FS'))."""
+        return self.load('val_FS')
+
     def load_params(self):
         """
         Return the time step and detector positions used in this dataset.
