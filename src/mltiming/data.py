@@ -1,0 +1,93 @@
+"""Loading pulse files and picking detectors out of them.
+
+A file holds one detector, shape (N, M), or several recorded together, shape (N, M, C): N events of
+M samples, C channels. Everything downstream works on one detector at a time, (N, M); a coincidence
+is two detectors whose rows are the same events.
+"""
+import os
+import warnings
+from dataclasses import dataclass
+
+import numpy as np
+
+
+def load_array(path, key = 'data'):
+    """Array in a .npy file, or under `key` in a .npz file."""
+    if str(path).endswith('.npz'):
+        with np.load(path) as f:
+            if key not in f:
+                raise KeyError(f"{path} has no array '{key}' (it has: {', '.join(f.files)}).")
+            return f[key]
+    return np.load(path)
+
+
+def as_channels(data):
+    """(N, M) -> (N, M, 1); (N, M, C) unchanged."""
+    data = np.asarray(data)
+    if data.ndim == 2:
+        return data[:, :, None]
+    if data.ndim == 3:
+        return data
+    raise ValueError(f"Expected pulses of shape (N, M) or (N, M, C), got {data.shape}.")
+
+
+def select_channel(data, channel = None):
+    """One detector's pulses (N, M): `data` itself if it is (N, M), else its channel `channel`
+    (required when the data has several channels)."""
+    data = as_channels(data)
+    if data.shape[2] == 1 and channel in (None, 0):
+        return data[:, :, 0]
+    if channel is None:
+        raise ValueError(f"The data has {data.shape[2]} channels: choose one (channel 0 to {data.shape[2] - 1}).")
+    if not 0 <= channel < data.shape[2]:
+        raise ValueError(f"Channel {channel} does not exist: the data has {data.shape[2]} channel(s).")
+    return data[:, :, channel]
+
+
+@dataclass
+class Detector:
+    label: str          # 'ch{k}' for channel k of a multi-channel file, the file name for a one-detector file
+    pulses: np.ndarray  # (N, M)
+
+
+def load_detectors(paths, channels = None):
+    """
+    The detectors in one or more pulse files, in order: a (N, M) file is one detector; a (N, M, C)
+    file gives its channels `channels` (all of them if None).
+
+    Labels: 'ch{k}' for channel k of a multi-channel file ('{file}_ch{k}' if several files are
+    given), the file name without extension for a one-detector file.
+    """
+    paths = [paths] if isinstance(paths, (str, os.PathLike)) else list(paths)
+    detectors = []
+    for path in paths:
+        data = as_channels(load_array(path))
+        stem = os.path.splitext(os.path.basename(path))[0]
+        if data.shape[2] == 1:
+            detectors.append(Detector(stem, data[:, :, 0]))
+            continue
+        for k in (range(data.shape[2]) if channels is None else channels):
+            label = f'ch{k}' if len(paths) == 1 else f'{stem}_ch{k}'
+            detectors.append(Detector(label, select_channel(data, k)))
+    labels = [d.label for d in detectors]
+    if len(set(labels)) != len(labels):
+        raise ValueError(f"Two detectors would share a label: {labels}. Give files different names.")
+    return detectors
+
+
+def check_pulses(pulses, name = 'pulses', n_check = 2000):
+    """
+    Check that pulses look as MLTiming expects: finite, positive and normalised to their maximum
+    (the crop threshold is a fraction of it). Raises ValueError on non-finite values; warns if the
+    pulses look negative or not normalised.
+    """
+    x = np.asarray(pulses[:n_check], dtype = np.float64)
+    if not np.all(np.isfinite(x)):
+        raise ValueError(f"{name}: non-finite values (NaN or inf) in the pulses.")
+    peak, low = np.median(x.max(axis = 1)), np.median(x.min(axis = 1))
+    if -low > peak:
+        warnings.warn(f"{name}: the pulses look negative (median minimum {low:.3g}, maximum {peak:.3g}). "
+                      "MLTiming expects positive pulses: flip their sign.")
+    elif not 0.8 < peak < 1.25:
+        warnings.warn(f"{name}: the pulses do not look normalised to their maximum (median maximum {peak:.3g}). "
+                      "Normalise them first, e.g. with mltiming.preprocessing.normalize_by_max.")

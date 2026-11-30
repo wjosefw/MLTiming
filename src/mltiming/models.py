@@ -1,73 +1,50 @@
-
+"""The networks: a CNN and an MLP on the cropped waveform (or an MLP / KAN on its moments)."""
 import torch.nn as nn
 import torch.nn.functional as F
 
+MODEL_TYPES = ('CNN', 'MLPWAVE', 'MLP', 'KAN')
 
-#----------------------------------------------------------------------------------------------
-#----------------------------------------------------------------------------------------------
 
-class ConvolutionalModel(nn.Module):
-    def __init__(self, N_points, num_outputs=1):
-        super(ConvolutionalModel, self).__init__()
+class CNN(nn.Module):
+    """Three convolution + max-pool blocks and two dense layers; input (N, M) or (N, 1, M) crops."""
 
-        # Define convolutional blocks 
-        self.conv1 = self.conv_block(1, 16, 5) 
-        self.conv2 = self.conv_block(16, 32, 5) 
+    def __init__(self, n_points, num_outputs = 1):
+        super().__init__()
+        self.conv1 = self.conv_block(1, 16, 5)
+        self.conv2 = self.conv_block(16, 32, 5)
         self.conv3 = self.conv_block(32, 64, 3)
-        
-
-        # Calculate flattened size for fully connected layer
-        self.flatten_size = 64 * (N_points // 8)  
-
-        # Fully connected layer with output
+        self.flatten_size = 64 * (n_points // 8)
         self.fc1 = nn.Linear(self.flatten_size, 16)
         self.fc2 = nn.Linear(16, num_outputs)
-        
-        # Dropout for regularization
         self.dropout = nn.Dropout(p = 0.05)
 
-    def conv_block(self, in_channels, out_channels, kernel_size):
+    @staticmethod
+    def conv_block(in_channels, out_channels, kernel_size):
         return nn.Sequential(
             nn.Conv1d(in_channels, out_channels, kernel_size = kernel_size, padding = 'same', stride = 1),
             nn.MaxPool1d(kernel_size = 2),
         )
 
     def forward(self, x):
-        # Pulses (N, M) or (N, 1, M)
         if x.dim() == 2:
             x = x[:, None, :]
+        x = self.conv3(self.conv2(self.conv1(x)))
+        x = self.dropout(x.view(x.size(0), -1))
+        return F.softplus(self.fc2(self.fc1(x)))
 
-        # Pass through convolutional blocks
-        x = self.conv1(x)
-        x = self.conv2(x)
-        x = self.conv3(x)
-     
-        # Flatten and pass through fully connected layer
-        x = x.view(x.size(0), -1)
-        x = self.dropout(x)
-        x = self.fc1(x)
-        x = self.fc2(x)
-        x = F.softplus(x)
 
-        return x
-    
-#----------------------------------------------------------------------------------------------
-#----------------------------------------------------------------------------------------------
+class MLP(nn.Module):
+    """Three hidden layers of n_neurons (leaky ReLU), weights initialised N(0, std_init)."""
 
-class MLP_Torch(nn.Module):
-    def __init__(self, NM = 12, NN = 128, STD_INIT = 0.5):
-        super(MLP_Torch, self).__init__()
-        self.dense1 = nn.Linear(NM, NN)
-        self.dense2 = nn.Linear(NN, NN)
-        self.dense3 = nn.Linear(NN, NN)
-        self.output = nn.Linear(NN, 1)
-        
-        # Initialize weights
-        nn.init.normal_(self.dense1.weight, mean = 0.0, std = STD_INIT)
-        nn.init.normal_(self.dense2.weight, mean = 0.0, std = STD_INIT)
-        nn.init.normal_(self.dense3.weight, mean = 0.0, std = STD_INIT)
-        nn.init.normal_(self.output.weight, mean = 0.0, std = STD_INIT)
-  
+    def __init__(self, n_inputs = 12, n_neurons = 128, std_init = 0.5):
+        super().__init__()
+        self.dense1 = nn.Linear(n_inputs, n_neurons)
+        self.dense2 = nn.Linear(n_neurons, n_neurons)
+        self.dense3 = nn.Linear(n_neurons, n_neurons)
+        self.output = nn.Linear(n_neurons, 1)
+        for layer in (self.dense1, self.dense2, self.dense3, self.output):
+            nn.init.normal_(layer.weight, mean = 0.0, std = std_init)
+
     def forward(self, x):
         x = F.leaky_relu(self.dense1(x))
         x = F.leaky_relu(self.dense2(x))
@@ -75,32 +52,30 @@ class MLP_Torch(nn.Module):
         return F.softplus(self.output(x))
 
 
-#----------------------------------------------------------------------------------------------
-#----------------------------------------------------------------------------------------------
-
 def count_parameters(model):
     return sum(p.numel() for p in model.parameters())
 
-#----------------------------------------------------------------------------------------------
-#----------------------------------------------------------------------------------------------
 
 def build_model(metadata):
-    """The model a checkpoint's metadata describes (the dict MLTiming.py saves next to it): model_type
-    'CNN' (on the cropped waveform), 'MLPWAVE' (an MLP on the cropped waveform), 'MLP' (an MLP on the
-    moments) or 'KAN' (a KAN on the moments; needs efficient-kan, see the README)."""
+    """The model a checkpoint's metadata describes: model_type 'CNN' (on the cropped waveform),
+    'MLPWAVE' (an MLP on the cropped waveform), 'MLP' (an MLP on the moments) or 'KAN' (a KAN on the
+    moments; needs efficient-kan, see the README)."""
     model_type = metadata['model_type']
     window = int(metadata['before_samples'] + metadata['after_samples'])
     if model_type == 'CNN':
-        return ConvolutionalModel(window)
+        return CNN(window)
     if model_type == 'MLPWAVE':
-        return MLP_Torch(NM = window, NN = metadata['num_neurons'], STD_INIT = 0.5)
+        return MLP(n_inputs = window, n_neurons = metadata['num_neurons'])
     if model_type == 'MLP':
-        return MLP_Torch(NM = metadata['moments_order'], NN = metadata['num_neurons'], STD_INIT = 0.5)
+        return MLP(n_inputs = metadata['moments_order'], n_neurons = metadata['num_neurons'])
     if model_type == 'KAN':
         try:
-            from efficient_kan.src.efficient_kan import KAN
-        except ImportError as e:
-            raise ImportError("KAN models need efficient-kan in the repository root: "
-                              "git clone https://github.com/Blealtan/efficient-kan efficient_kan") from e
+            from efficient_kan import KAN
+        except ImportError:
+            try:    # the repository cloned into the working directory
+                from efficient_kan.src.efficient_kan import KAN
+            except ImportError as e:
+                raise ImportError("KAN models need efficient-kan: "
+                                  "pip install git+https://github.com/Blealtan/efficient-kan.git") from e
         return KAN(metadata['architecture'])
-    raise ValueError(f"Unsupported model_type: {model_type}. Use 'CNN', 'MLPWAVE', 'MLP' or 'KAN'.")
+    raise ValueError(f"Unsupported model_type: {model_type}. Use one of {', '.join(MODEL_TYPES)}.")

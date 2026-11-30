@@ -1,0 +1,140 @@
+"""Gaussian fits to time distributions and the coincidence time resolution (CTR)."""
+import warnings
+from dataclasses import dataclass
+
+import numpy as np
+from scipy.optimize import curve_fit
+
+
+def gauss(x, H, A, x0, sigma):
+    """Gaussian on a constant background."""
+    return H + A * np.exp(-(x - x0) ** 2 / (2 * sigma ** 2))
+
+
+@dataclass(frozen = True)
+class GaussianFit:
+    """A gauss() fit to a histogram: its parameters (sigma in the units of the data), their standard
+    errors (perr, in the order H, A, x0, sigma), the histogram fitted (bin centres and counts) and
+    whether the fit worked (success; message says why not)."""
+    H: float
+    A: float
+    x0: float
+    sigma: float
+    perr: np.ndarray
+    centers: np.ndarray
+    counts: np.ndarray
+    success: bool
+    message: str = 'OK'
+
+    @property
+    def fwhm(self):
+        return 2.35482 * abs(self.sigma)
+
+    @property
+    def fwhm_err(self):
+        return 2.35482 * self.perr[3]
+
+
+def fit_histogram(centers, counts):
+    """gauss() least-squares fitted to histogram counts at bin centres, started from their mean and
+    standard deviation. Returns a GaussianFit; success is False (and the parameters NaN) if the
+    histogram is empty or the fit does not converge."""
+    centers, counts = np.asarray(centers, dtype = float), np.asarray(counts, dtype = float)
+    nan4 = np.full(4, np.nan)
+    if counts.sum() <= 0:
+        return GaussianFit(*nan4, nan4, centers, counts, False, 'Empty histogram.')
+    mean = np.sum(centers * counts) / np.sum(counts)
+    sigma = np.sqrt(np.sum(counts * (centers - mean) ** 2) / np.sum(counts))
+    try:
+        popt, pcov = curve_fit(gauss, centers, counts, p0 = [counts.min(), counts.max(), mean, sigma])
+    except (RuntimeError, ValueError) as e:
+        return GaussianFit(*nan4, nan4, centers, counts, False, str(e))
+    with np.errstate(invalid = 'ignore'):
+        perr = np.sqrt(np.diag(pcov)) if np.all(np.isfinite(pcov)) else nan4
+    ok = bool(np.all(np.isfinite(popt)))
+    return GaussianFit(*popt, perr, centers, counts, ok, 'OK' if ok else 'Non-finite parameters.')
+
+
+def fit_gaussian(array, shift = 0.0, nbins = 51, range = 0.5, limit = 1):
+    """Gaussian fit to the peak of the distribution of array - shift: the peak is located on a
+    histogram over [-limit, limit], then a histogram of nbins over the peak +- range is fitted with
+    fit_histogram. Returns a GaussianFit."""
+    values = np.ravel(np.asarray(array, dtype = float) - shift)
+    counts, edges = np.histogram(values, bins = nbins, range = [-limit, limit])
+    centers = 0.5 * (edges[1:] + edges[:-1])
+    peak = centers[np.argmax(counts)]
+    counts, edges = np.histogram(values, bins = nbins, range = (peak - range, peak + range))
+    return fit_histogram(0.5 * (edges[1:] + edges[:-1]), counts)
+
+
+def get_gaussian_params(array, shift, nbins = 51, range = 0.5, limit = 1):
+    """fit_gaussian as ((H, x0, FWHM), perr). Raises RuntimeError if the fit fails."""
+    fit = fit_gaussian(array, shift, nbins = nbins, range = range, limit = limit)
+    if not fit.success:
+        raise RuntimeError(f'Gaussian fit failed: {fit.message}')
+    return (fit.H, fit.x0, fit.fwhm), fit.perr
+
+
+def calculate_gaussian_center(vector, nbins = 51, limit = 3):
+    """Centroid (x0) of a gauss() fit to the histogram over [-limit, limit] of each row of vector
+    (2-D). NaN, with a warning, for a row whose fit fails."""
+    centroid = []
+    for row in np.atleast_2d(vector):
+        counts, edges = np.histogram(row, bins = nbins, range = [-limit, limit])
+        fit = fit_histogram(0.5 * (edges[1:] + edges[:-1]), counts)
+        if not fit.success:
+            warnings.warn(f'Gaussian centroid fit failed: {fit.message}')
+        centroid.append(fit.x0 if fit.success else np.nan)
+    return np.array(centroid, dtype = 'float64')
+
+
+def plot_gaussian(array, shift, nbins = 51, label = ' ', range = 0.8, limit = 1, color = None):
+    """Histogram of array - shift around its peak (as fit_gaussian) with the Gaussian fit drawn over it
+    (in color, or the next colour of the cycle)."""
+    import matplotlib.pyplot as plt
+    fit = fit_gaussian(array, shift, nbins = nbins, range = range, limit = limit)
+    width = fit.centers[1] - fit.centers[0]
+    lo, hi = fit.centers[0] - width / 2, fit.centers[-1] + width / 2
+    values = np.ravel(np.asarray(array, dtype = float) - shift)
+    _, _, patches = plt.hist(values, bins = nbins, range = (lo, hi), alpha = 0.5, label = label, color = color)
+    if fit.success:
+        x = np.linspace(lo, hi, 500)
+        plt.plot(x, gauss(x, fit.H, fit.A, fit.x0, fit.sigma), color = patches[0].get_facecolor())
+    else:
+        warnings.warn(f'Gaussian fit failed: {fit.message}')
+    plt.legend()
+    return fit
+
+
+def coincidence_resolution(tof, nbins = 51, range = 0.6):
+    """
+    Coincidence time resolution of a TOF distribution (ns): centred on its median first (real
+    detector pairs can be offset by far more than the CTR: cables, digitiser channels), then on the
+    centroid of a Gaussian fit over median +- 6 ns, then fitted over that centroid +- range.
+
+    Returns (offset, fit): the peak of the distribution (ns) and the GaussianFit of tof - centroid
+    (fit.fwhm is the CTR in ns). Raises RuntimeError if the fit fails.
+    """
+    tof = np.asarray(tof, dtype = float)
+    median = np.median(tof)
+    centroid = median + calculate_gaussian_center((tof - median)[np.newaxis, :], nbins = nbins, limit = 6)[0]
+    fit = fit_gaussian(tof, centroid, nbins = nbins, range = range)
+    if not fit.success:
+        raise RuntimeError(f'Gaussian fit failed: {fit.message}')
+    return centroid + fit.x0, fit
+
+
+def plot_coincidence(tof, nbins = 51, range = 0.6, label = None, color = None):
+    """Histogram of tof - offset with its Gaussian fit (coincidence_resolution), labelled with the CTR.
+    Returns (offset, fit) as coincidence_resolution."""
+    offset, fit = coincidence_resolution(tof, nbins = nbins, range = range)
+    text = f'CTR {1000 * fit.fwhm:.1f} ps' if label is None else f'{label}: CTR {1000 * fit.fwhm:.1f} ps'
+    plot_gaussian(tof, offset - fit.x0, nbins = nbins, range = range, label = text, color = color)
+    return offset, fit
+
+
+def ctr_subsets(tof, subsets = 10, nbins = 51, range = 0.6):
+    """CTR FWHM (ns) of each of `subsets` consecutive equal parts of tof, as an array."""
+    size = len(tof) // subsets
+    return np.array([coincidence_resolution(tof[i * size:(i + 1) * size], nbins = nbins, range = range)[1].fwhm
+                     for i in np.arange(subsets)])

@@ -1,146 +1,170 @@
+"""Command line: `mltiming train` and `mltiming infer` (also `python -m mltiming ...`)."""
 import argparse
-import torch
-
 import os
+import sys
+
 import numpy as np
-import matplotlib
-matplotlib.use('Agg')                 # figures are saved, never shown
-import matplotlib.pyplot as plt
+
+from .config import load_config
+from .data import check_pulses, load_detectors
+
+TRAIN_EXAMPLES = """
+examples:
+  # one detector per file: one model each (default name: CNN_<file name>)
+  mltiming train --data detA_train.npy --val-data detA_val.npy --name CNN_detA
+  # coincidence file (N, M, 2): one model per channel, or one channel only
+  mltiming train --data coinc_train.npy --val-data coinc_val.npy
+  mltiming train --data coinc_train.npy --val-data coinc_val.npy --channels 1
+  # one model shared by both detectors (their pulses pooled)
+  mltiming train --data coinc_train.npy --val-data coinc_val.npy --shared
+  mltiming train --data detA_train.npy detB_train.npy --val-data detA_val.npy detB_val.npy --shared
+"""
+
+INFER_EXAMPLES = """
+examples:
+  # timestamps of one detector
+  mltiming infer --checkpoint Trained_Models/CNN_detA --data detA_test.npy
+  # coincidence: one (N, M, 2) file or two event-aligned (N, M) files, one checkpoint per detector
+  mltiming infer --checkpoint Trained_Models/CNN_ch0 Trained_Models/CNN_ch1 --data coinc_test.npy
+  mltiming infer --checkpoint Trained_Models/CNN_detA Trained_Models/CNN_detB --data detA_test.npy detB_test.npy
+  # coincidence with a shared model
+  mltiming infer --checkpoint Trained_Models/CNN_shared --data coinc_test.npy
+"""
 
 
-# Import Hyperparameters and Paths
-from Config import (
-    device, seed, batch_size, epochs, learning_rate, Num_Neurons, before, after, FIGURES_DIR,
-    moments_order, delay_time, nbins, threshold, normalization_method, MODEL_SAVE_DIR,
-    architecture, model_type, time_step, train_data_path, validation_data_path
-)
+def _split_validation(detectors, fraction):
+    """Hold out the last `fraction` of each detector's events for validation."""
+    train, val = [], []
+    for d in detectors:
+        n_val = max(1, int(round(fraction * len(d.pulses))))
+        train.append(type(d)(d.label, d.pulses[:-n_val]))
+        val.append(type(d)(d.label, d.pulses[-n_val:]))
+    return train, val
 
-print(device)
 
-# Import functions
-from functions import (momentos, create_virtual_pairs, edge_level_seen, set_seed,
-                       create_dataloaders, normalize, normalize_given_params,
-                       extract_signal_window_by_fraction, select_channel)
-from Models import build_model, count_parameters
-from Train_loops import train_loop
+def train(args):
+    from .training import train_model
+    cfg = load_config(args.config, model_type = args.model_type, epochs = args.epochs, seed = args.seed,
+                      time_step = args.time_step)
+    detectors = load_detectors(args.data, args.channels)
+    if args.val_data:
+        val_detectors = load_detectors(args.val_data, args.channels)
+        if [d.label for d in val_detectors] != [d.label for d in detectors]:
+            # Labels follow file names for one-detector files: match by position instead
+            if len(val_detectors) != len(detectors):
+                raise SystemExit(f"--val-data gives {len(val_detectors)} detector(s), --data {len(detectors)}.")
+            val_detectors = [type(v)(d.label, v.pulses) for d, v in zip(detectors, val_detectors)]
+    else:
+        print(f'No --val-data: the last {100 * args.val_fraction:.0f} % of each detector\'s events are used for validation')
+        detectors, val_detectors = _split_validation(detectors, args.val_fraction)
+    for d, v in zip(detectors, val_detectors):
+        check_pulses(d.pulses, f'{d.label} (training)')
+        check_pulses(v.pulses, f'{d.label} (validation)')
 
-# -------------------------------------------------------------------------
-#---------------------------- LOAD DATA -----------------------------------
-# -------------------------------------------------------------------------
+    # Checkpoint names: --name as given for a single model; else <name or model type>_<detector> or _shared
+    base = args.name or cfg.model_type
+    if args.shared:
+        labels = [d.label for d in detectors]
+        print(f'Training one model shared by {", ".join(labels)}')
+        train_model(np.concatenate([d.pulses for d in detectors]), np.concatenate([v.pulses for v in val_detectors]),
+                    cfg, name = args.name or f'{base}_shared', output_dir = args.output_dir,
+                    figures_dir = args.figures_dir, detectors = labels)
+        return
+    for d, v in zip(detectors, val_detectors):
+        name = args.name if args.name and len(detectors) == 1 else f'{base}_{d.label}'
+        train_model(d.pulses, v.pulses, cfg, name = name, output_dir = args.output_dir,
+                    figures_dir = args.figures_dir, detectors = [d.label])
 
-# Detector channel to train on when your data has shape (N, M, 2) (paired coincidence measurements). Ignored when your data is already single-detector, shape (N, M).
-parser = argparse.ArgumentParser()
-parser.add_argument('--channel', type = int, default = None, help = 'Detector channel to train on if your data has shape (N, M, 2)')
-args = parser.parse_args()
-channel = args.channel
 
-# Model name to save. Channel-suffixed automatically (e.g. 'CNN_model_dec1') 
-model_name = f'{model_type}_model' if channel is None else f'{model_type}_model_dec{channel}'
+def infer(args):
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
 
-# Accepts either single-detector data (N, M) or paired coincidence data (N, M, 2),  in which case `--channel` picks which detector to train on.
-try:
-    train_data = select_channel(np.load(train_data_path), channel = channel)
-    validation_data = select_channel(np.load(validation_data_path), channel = channel)
-except ValueError as e:
-    raise ValueError(f"{e} Pass --channel 0 or 1.") from e
+    from .analysis import plot_coincidence
+    from .inference import load_checkpoint, predict
 
-print('Number of training cases: ', train_data.shape[0])
-print('Number of validation cases: ', validation_data.shape[0])
-set_seed(seed)                    # Fix seeds
+    detectors = load_detectors(args.data, args.channels)
+    if len(detectors) > 2:
+        raise SystemExit(f"--data gives {len(detectors)} detectors ({', '.join(d.label for d in detectors)}): "
+                         "pick one or two with --channels.")
+    if len(args.checkpoint) not in (1, len(detectors)):
+        raise SystemExit(f"Give one checkpoint (used for every detector) or one per detector ({len(detectors)}).")
+    for d in detectors:
+        check_pulses(d.pulses, d.label)
+    models = [load_checkpoint(c) for c in args.checkpoint]
+    models = models * len(detectors) if len(models) == 1 else models
+    figure = os.path.splitext(args.output)[0] + '.png'
+    os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok = True)
 
-# -------------------------------------------------------------------------
-# -------------------- TRAIN/VALIDATION/TEST SET --------------------------
-# -------------------------------------------------------------------------
+    if len(detectors) == 1:
+        times = predict(models[0], detectors[0].pulses)
+        print(f'{detectors[0].label}: {len(times)} events')
+        np.savetxt(args.output, times, fmt = '%.6f', header = f't_{detectors[0].label} (ns)')
+        plt.figure()
+        plt.hist(times, bins = args.nbins)
+        plt.xlabel('Predicted time (ns)')
+        plt.ylabel('Counts')
+    else:
+        a, b = detectors
+        if len(a.pulses) != len(b.pulses):
+            raise SystemExit(f"{a.label} and {b.label} have different numbers of events ({len(a.pulses)} and "
+                             f"{len(b.pulses)}): coincidence needs row i of both to be the same event.")
+        t0, t1 = predict(models[0], a.pulses), predict(models[1], b.pulses)
+        tof = t0 - t1
+        plt.figure()
+        offset, fit = plot_coincidence(tof, nbins = args.nbins, label = f'TOF {a.label} - {b.label}')
+        plt.xlabel(r'$\Delta t$ - offset (ns)')
+        plt.ylabel('Counts')
+        print(f'{len(tof)} coincidences, {a.label} - {b.label}')
+        print(f'Offset (peak of the TOF distribution): {offset * 1000:.2f} ps')
+        print(f'CTR (FWHM): {fit.fwhm * 1000:.2f} +/- {fit.fwhm_err * 1000:.2f} ps')
+        np.savetxt(args.output, np.column_stack([t0, t1, tof]), fmt = '%.6f',
+                   header = f't_{a.label} t_{b.label} tof (ns)')
+    plt.savefig(figure)
+    plt.close()
+    print('Saved', args.output, 'and', figure)
 
-# Edge sample of each pulse: the last one at or below the threshold
-_, edge_train = extract_signal_window_by_fraction(train_data, time_step, fraction = threshold, window_low = before, window_high = after)
-_, edge_val = extract_signal_window_by_fraction(validation_data, time_step, fraction = threshold, window_low = before, window_high = after)
 
-# Virtual pairs: two copies of each pulse, each delayed by a random whole number of samples, cut from the full waveform
-train, REF_train = create_virtual_pairs(train_data, edge_train, before, after, time_step, delay_time = delay_time)
-val, REF_val = create_virtual_pairs(validation_data, edge_val, before, after, time_step, delay_time = delay_time)
+def main(argv = None):
+    parser = argparse.ArgumentParser(prog = 'mltiming', description = 'Train timing networks on singles and time pulses.')
+    sub = parser.add_subparsers(dest = 'command', required = True)
 
-level = edge_level_seen(train_data, time_step, after, delay_time, fraction = threshold)
-print(f'Window {before} + {after} samples, delays up to {delay_time} ns: the network sees the rising edge up to '
-      f'{100 * level:.1f} % of the maximum (best results at ~15-18 %; adjust after_ns / delay_time in Config.py)')
+    p = sub.add_parser('train', help = 'train one model per detector, or one shared model',
+                       epilog = TRAIN_EXAMPLES, formatter_class = argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--data', nargs = '+', required = True,
+                   help = 'training pulses: (N, M) files, one detector each, or (N, M, C) files (.npy, or .npz with key "data")')
+    p.add_argument('--val-data', nargs = '+', help = 'validation pulses, laid out as --data')
+    p.add_argument('--val-fraction', type = float, default = 0.25,
+                   help = 'without --val-data, the last fraction of each detector\'s events held out (default 0.25)')
+    p.add_argument('--channels', nargs = '+', type = int, help = 'channels of (N, M, C) files to train on (default: all)')
+    p.add_argument('--shared', action = 'store_true', help = 'train one model on the pulses of every detector pooled')
+    p.add_argument('--config', help = 'YAML file of settings (see configs/default.yaml)')
+    p.add_argument('--model-type', choices = ['CNN', 'MLPWAVE', 'MLP', 'KAN'], help = 'overrides the config')
+    p.add_argument('--epochs', type = int, help = 'overrides the config')
+    p.add_argument('--seed', type = int, help = 'overrides the config')
+    p.add_argument('--time-step', type = float, help = 'sampling step in ns; overrides the config')
+    p.add_argument('--name', help = 'checkpoint name of a single or shared model (default: <model type>_<detector>, '
+                                    'or <model type>_shared); with several detectors, the prefix of <name>_<detector>')
+    p.add_argument('--output-dir', default = 'Trained_Models', help = 'where checkpoints are saved')
+    p.add_argument('--figures-dir', default = 'figures', help = 'where loss and validation figures are saved')
+    p.set_defaults(func = train)
 
-params = None  # normalization params, only computed for moment-based models (KAN/MLP)
+    p = sub.add_parser('infer', help = 'timestamps of one detector, or the coincidence TOF and CTR of two',
+                       epilog = INFER_EXAMPLES, formatter_class = argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--checkpoint', nargs = '+', required = True,
+                   help = 'one checkpoint (for every detector), or one per detector')
+    p.add_argument('--data', nargs = '+', required = True,
+                   help = 'one (N, M) file, one (N, M, C) file, or two event-aligned (N, M) files')
+    p.add_argument('--channels', nargs = '+', type = int, help = 'channels of an (N, M, C) file (one, or two for a coincidence)')
+    p.add_argument('--output', default = 'predictions/timing.txt',
+                   help = 'text file of the timestamps (and TOF); the histogram goes next to it as .png')
+    p.add_argument('--nbins', type = int, default = 51, help = 'histogram bins')
+    p.set_defaults(func = infer)
 
-if model_type in ['KAN','MLP']:
+    args = parser.parse_args(argv)
+    args.func(args)
 
-    # Calculate moments
-    M_Train = momentos(train, order = moments_order)
-    M_Val = momentos(val, order = moments_order)
 
-    # Normalize moments
-    M_Train, params = normalize(M_Train, method = normalization_method)
-    M_Val = normalize_given_params(M_Val, params, method = normalization_method)
-
-    # Create Dataloaders
-    train_loader = create_dataloaders(M_Train, REF_train, batch_size = batch_size, shuffle = True)
-    val_loader  = create_dataloaders(M_Val, REF_val, batch_size = M_Val.shape[0], shuffle = False)
-
-    # Print information
-    print("Normalization parameters:", params)
-
-elif model_type in ['CNN','MLPWAVE']:
-
-    # Create Dataloaders
-    train_loader = create_dataloaders(train, REF_train, batch_size = batch_size, shuffle = True)
-    val_loader  = create_dataloaders(val, REF_val, batch_size = val.shape[0], shuffle = False)
-
-# -------------------------------------------------------------------------
-# ------------------------------ MODEL ------------------------------------
-# -------------------------------------------------------------------------
-
-# Metadata needed to rebuild this model and its preprocessing pipeline at inference time
-metadata = {
-    'model_type': model_type,
-    'architecture': architecture,
-    'num_neurons': Num_Neurons,
-    'moments_order': moments_order,
-    'time_step_ns': time_step,
-    'crossing_threshold': threshold,
-    'before_samples': before,
-    'after_samples': after,
-    'normalization_method': normalization_method,
-    'normalization_params_min': params[0].tolist() if params is not None else None,
-    'normalization_params_max': params[1].tolist() if params is not None else None,
-}
-
-model = build_model(metadata)
-print(f"Total number of parameters: {count_parameters(model)}")
-optimizer = torch.optim.AdamW(model.parameters(), lr = learning_rate)
-
-# Execute train loop
-val = train_loop(model, optimizer, train_loader, val_loader, EPOCHS = epochs, model_name = model_name, model_dir = MODEL_SAVE_DIR, figure_dir = FIGURES_DIR, metadata = metadata)
-
-# -------------------------------------------------------------------------
-# ------------------------------ RESULTS ----------------------------------
-# -------------------------------------------------------------------------
-
-os.makedirs(FIGURES_DIR, exist_ok = True)
-
-#plot validation delays hists
-plt.figure()
-plt.hist(val[-1,:,0] - val[-1,:,1], bins = nbins, alpha = 0.5, label = 'Predicted delays validation')
-plt.hist(REF_val, bins = nbins, alpha = 0.5, label = 'Target delays validation')
-plt.legend()
-path = os.path.join(FIGURES_DIR, f'{model_name}_val_delays.png')
-plt.savefig(path)
-plt.close()
-print('Saved', path)
-
-# Get validation error
-err_val = (val[-1,:,0] - val[-1,:,1]) - REF_val
-print('MAE validation: ', np.mean(abs(err_val)))
-
-#Plot target validation delay vs error
-plt.figure()
-plt.plot(REF_val, err_val, 'b.', markersize = 1.5)
-plt.xlabel('Validation target delay')
-plt.ylabel('Validation prediction error')
-path = os.path.join(FIGURES_DIR, f'{model_name}_val_error.png')
-plt.savefig(path)
-plt.close()
-print('Saved', path)
+if __name__ == '__main__':
+    sys.exit(main())

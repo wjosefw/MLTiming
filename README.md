@@ -1,104 +1,158 @@
 <p align="center">
-  <img src="/figures/scheme_2 (1).png" alt="Project Logo" width="800"/>
+  <img src="docs/scheme.png" alt="MLTiming scheme" width="800"/>
 </p>
 
 <h1 align="center">MLTiming</h1>
 
 <p align="center">
-  Train neural networks to predict time-of-arrival of gamma pulses using singles!
-  <br />
+  Train neural networks to timestamp radiation-detector pulses using singles only.
+  <br/>
+  <a href="https://github.com/wjosefw/MLTiming/actions/workflows/tests.yml"><img src="https://github.com/wjosefw/MLTiming/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
+  <a href="https://doi.org/10.1109/TRPMS.2026.3673922"><img src="https://img.shields.io/badge/paper-10.1109%2FTRPMS.2026.3673922-informational" alt="paper"></a>
 </p>
 
----
+MLTiming trains a small network to assign a timestamp to each pulse of a radiation detector, using only that detector's own pulses: no coincidences with another detector and no simulations. Each pulse is copied twice with two known random delays (a *virtual pair*), and the network is trained so that the difference of its outputs on the two copies equals the difference of the delays. A trained model per detector then gives the coincidence time of flight (TOF) of any detector pair.
 
-## 📝 Description
+The method is described in ["MLTiming: Pairwise-Constrained Learning for Improving Timing Resolution in TOF-PET"](https://doi.org/10.1109/TRPMS.2026.3673922), IEEE Transactions on Radiation and Plasma Medical Sciences (2026). Four architectures are included: a CNN and an MLP on the cropped waveform (`CNN`, `MLPWAVE`), and an MLP and a KAN on its moments (`MLP`, `KAN`).
 
-MLTiming is a framework that enables user to train machine learning (ML) models to assign accurate timestamps to events measured in radiation detectors training using just the signals detected by the individual detectors, without the need of resorting to other detector signals nor simulations. 
-
-Our approach leverages Pairwise learning techniques to train small NN the deliver accurate time-of-arrival predictions. In this repo three different kind of architectures are available for use (CNN, MLP and KANs) but user are encouraged to use our techniques to develop more specific architectures tailored to their specific needs!
-
-Check out our paper, ["MLTiming: Pairwise-Constrained Learning for Improving Timing Resolution in TOF-PET"](https://doi.org/10.1109/TRPMS.2026.3673922), published in IEEE Transactions on Radiation and Plasma Medical Sciences.
-
-
-## 🚀 Usage
-
-### OPTION A: Train your own model
-
-Use the [MLTiming.py](MLTiming.py) script to train a model on your own data. Hyperparameters and data paths are set in [Config.py](Config.py). Data should be a numpy array of shape (N,M) for a single detector, or (N,M,2) if you have paired coincidence measurements, where N is the number of events and M is the number of time points in the signal. A small ready-to-use example lives in [sample_data](sample_data) so you can try the workflow immediately. For example:
+## Installation
 
 ```bash
-# Single-detector data
-python MLTiming.py
-
-# Paired coincidence data (N,M,2): pick which detector to train on
-python MLTiming.py --channel 0
-python MLTiming.py --channel 1
-```
-
-Each run saves a checkpoint to `Trained_Models/` together with a `<checkpoint>.json` metadata file recording the architecture and preprocessing settings it was trained with, so inference never needs them re-entered by hand.
-
-#### Window and delay for your detector
-
-Each pulse is cropped around the crossing of `threshold` (10 % of the maximum), and the network trains on virtual pairs: two copies of the pulse, each delayed by a random whole number of samples up to `delay_time`, cut from the full waveform. The crop and the delay set how much of the rising edge the network sees, and timing works best when it sees only its first part. In [Config.py](Config.py) they are given in ns (`before_ns`, `after_ns`, `delay_time`), which carry over to another sampling rate. At start-up [MLTiming.py](MLTiming.py) prints how far up the edge the network sees; the best results were at about 15–18 % of the maximum (LaBr3 + PMT pulses, tested at 0.133, 0.2 and 0.4 ns sampling). For pulses of another shape, adjust `after_ns` and `delay_time` until the printed level falls in that range.
-
-### OPTION B: Inference on your data
-
-Use the [Inference.py](Inference.py) script to run a trained checkpoint on your data, outputting a .txt file of the time predictions. Data should be saved in a numpy array (.npy or .npz with key "data") of shape (N,M), or (N,M,2) for paired coincidence measurements. For example:
-
-```bash
-# Single detector
-python Inference.py --data path_to_your_data --checkpoint Trained_Models/CNN_model
-
-# Coincidence data: pass both detectors' checkpoints to also get the coincidence
-# time resolution (CTR) and bias, on top of each detector's predictions
-python Inference.py --data path_to_your_data --checkpoint Trained_Models/CNN_model_dec0 --checkpoint2 Trained_Models/CNN_model_dec1
-```
-
-## 🛠️ Installation
-
-Begin by cloning the entire repository and navigating to the project directory:
-
-```bash
-# Clone the repo
 git clone https://github.com/wjosefw/MLTiming.git
+cd MLTiming
+conda env create -f environment.yml     # or, in an environment of your own: pip install -e ".[dev,notebooks]"
+conda activate mltiming
 ```
 
-This is a Python-based project. Creating a conda environment is recommended to manage the dependencies. To make and activate the conda environment with the necessary packages, run:
+This installs the `mltiming` package and command. A GPU speeds up training but is not required. KAN models also need [efficient-kan](https://github.com/Blealtan/efficient-kan): `pip install -e ".[kan]"`.
+
+## Data
+
+Pulses are NumPy arrays (`.npy`, or `.npz` with the array under the key `data`):
+
+- **one detector per file**: shape `(N, M)`, N events of M samples; or
+- **several detectors recorded together**: shape `(N, M, C)`, C channels, where row *i* of every channel is the same event (for example a coincidence pair, C = 2).
+
+Each pulse must be **positive, baseline-subtracted and normalised to its maximum**: the crop is placed at a fixed fraction (10 %) of the maximum. `mltiming.preprocessing.normalize_by_max` does the normalisation (the maximum is the vertex of a parabola fitted around the highest sample), and the commands warn if the pulses do not look normalised. Set the sampling step with `time_step` in the config (0.2 ns by default).
+
+Training uses singles only, so the training files of different detectors need not hold the same events. Measuring a coincidence time resolution (CTR) needs test data where row *i* of both detectors is the same event: one `(N, M, 2)` file, or two `(N, M)` files with the same N.
+
+## Usage
+
+### Train
 
 ```bash
-# Create the conda environment
-conda env create -f environment.yml
+# One file per detector: one model each (named CNN_<file name> unless --name is given)
+mltiming train --data detA_train.npy --val-data detA_val.npy --name CNN_detA
+mltiming train --data detB_train.npy --val-data detB_val.npy --name CNN_detB
 
-# Activate the environment
-conda activate DT_env
+# A coincidence file (N, M, 2): one model per channel (CNN_ch0, CNN_ch1), or one channel only
+mltiming train --data coinc_train.npy --val-data coinc_val.npy
+mltiming train --data coinc_train.npy --val-data coinc_val.npy --channels 1
+
+# One model shared by both detectors, trained on their pulses pooled (CNN_shared)
+mltiming train --data coinc_train.npy --val-data coinc_val.npy --shared
+mltiming train --data detA_train.npy detB_train.npy --val-data detA_val.npy detB_val.npy --shared
 ```
 
-A GPU speeds up training but is not required. KAN models need [efficient-kan](https://github.com/Blealtan/efficient-kan) cloned into the repository root (the other models do not):
+Without `--val-data`, the last 25 % of each detector's events are held out for validation (`--val-fraction`). Each model is saved to `Trained_Models/` as `<name>.pt` (weights) and `<name>.json` (the architecture and preprocessing settings inference needs); the loss curves and validation plots go to `figures/`. `mltiming train --help` lists every option.
+
+### Time pulses and measure the CTR
 
 ```bash
-git clone https://github.com/Blealtan/efficient-kan efficient_kan
+# Timestamps of one detector
+mltiming infer --checkpoint Trained_Models/CNN_detA --data detA_test.npy
+
+# Coincidence: one (N, M, 2) file, or two event-aligned (N, M) files; one checkpoint per detector
+mltiming infer --checkpoint Trained_Models/CNN_ch0 Trained_Models/CNN_ch1 --data coinc_test.npy
+mltiming infer --checkpoint Trained_Models/CNN_detA Trained_Models/CNN_detB --data detA_test.npy detB_test.npy
+
+# Coincidence with a shared model: one checkpoint for both
+mltiming infer --checkpoint Trained_Models/CNN_shared --data coinc_test.npy
 ```
-## 📑 Repository Table of Contents 
 
-1. Trained Models
-2. Sample data
-3. Earlier approaches
+For a coincidence, the command prints the CTR (FWHM of a Gaussian fit to the TOF distribution) and the offset between the detectors, and writes `t0 t1 tof` per event (ns) to `predictions/timing.txt` (`--output`) with the histogram next to it. The timestamps are in ns from the first sample, up to a constant of each model: only differences between detectors are meaningful. For files with more than two channels, choose the pair with `--channels`.
 
-## Trained Models 🧠
+### Settings
 
-Models are saved to `Trained_Models/` as `{model_type}_model` (single detector), or `{model_type}_model_dec{channel}` when trained with `--channel` on paired coincidence data, where `model_type` is one of:
+Training settings live in [configs/default.yaml](configs/default.yaml): copy it, edit it and pass it with `--config my.yaml`. `--model-type`, `--epochs`, `--seed` and `--time-step` override it on the command line.
 
-* CNN: Implementation of MLTiming for the CNN architecture.
-* KAN: Implementation of MLTiming for the KAN architecture.
-* MLP: Implementation of MLTiming for the MLP architecture with calculated moments as inputs.
-* MLPWAVE: Implementation of MLTiming for the MLP architecture with cropped waveform as input.
+The crop and the virtual-pair delays set how much of the rising edge the network sees, and timing works best when it sees only its first part. They are given in ns (`before_ns`, `after_ns`, `max_delay_ns`), so they carry over to another sampling rate. At start-up, training prints how far up the edge the network sees; the best results were at about 15–18 % of the maximum (LaBr<sub>3</sub> + PMT pulses at 0.133, 0.2 and 0.4 ns sampling). For pulses of another shape, adjust `after_ns` and `max_delay_ns` until the printed level falls in that range.
 
-Each checkpoint is saved alongside a `<checkpoint>.json` file recording the architecture and preprocessing settings it was trained with, which [Inference.py](Inference.py) loads automatically.
+### Python
+
+```python
+from mltiming.config import Config
+from mltiming.data import load_detectors
+from mltiming.training import train_model
+from mltiming.inference import time_of_flight
+from mltiming.analysis import coincidence_resolution
+
+train = load_detectors('coinc_train.npy')            # [Detector('ch0', (N, M)), Detector('ch1', (N, M))]
+val = load_detectors('coinc_val.npy')
+for d, v in zip(train, val):
+    train_model(d.pulses, v.pulses, Config(epochs = 500), name = f'CNN_{d.label}', detectors = [d.label])
+
+test = load_detectors('coinc_test.npy')
+t0, t1, tof = time_of_flight(['Trained_Models/CNN_ch0', 'Trained_Models/CNN_ch1'], test[0].pulses, test[1].pulses)
+offset, fit = coincidence_resolution(tof)
+print(f'CTR {1000 * fit.fwhm:.1f} ps')
+```
+
+The [quickstart notebook](notebooks/quickstart.ipynb) goes through the same steps on the sample data, with plots of the crop and the virtual pairs.
+
+## One model per detector, or one shared model
+
+Since training uses singles only, one model can also learn from the pulses of several detectors pooled (`--shared`): more training data, and one model to maintain. [benchmarks/](benchmarks/) compares the two on two detector pairs:
+
+SHARED_MODEL_RESULTS
 
 ## Sample data
 
-[sample_data](sample_data) contains a small, ready-to-use coincidence dataset (`sample_data_pos0_train/val/test.npy`, shape (N,M,2)) so you can try the training and inference workflow end-to-end without supplying your own data first.
+> **TODO:** the sample data (`sample_data_pos0_{train,val,test}.npy`, 370 MB) is too large for the repository and will be published on Zenodo.
 
-## Earlier approaches
+The sample data is a coincidence measurement of a <sup>22</sup>Na source between two LaBr<sub>3</sub>(Ce) detectors coupled to PMTs, digitised at 5 GS/s (931 samples per pulse): `(N, 931, 2)` arrays of 15 000 training, 5 000 validation and 30 000 test events, max-normalised. The quickstart and the examples above expect it in `sample_data/`:
 
-Earlier approaches (mean-pulse alignment, fixed-window and threshold-based methods) and the code exactly as published with the paper are kept in the git tag [`paper-2026`](https://github.com/wjosefw/MLTiming/tree/paper-2026) (`git checkout paper-2026`).
+```bash
+mltiming train --data sample_data/sample_data_pos0_train.npy --val-data sample_data/sample_data_pos0_val.npy
+mltiming infer --checkpoint Trained_Models/CNN_ch0 Trained_Models/CNN_ch1 --data sample_data/sample_data_pos0_test.npy
+```
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| [src/mltiming/](src/mltiming/) | the package: `preprocessing` (normalisation, crop, virtual pairs), `models`, `training`, `inference`, `analysis` (Gaussian fits, CTR), `traditional` (LED, CFD), `data` (loading, detectors), `config`, `cli` |
+| [configs/](configs/) | default training settings |
+| [notebooks/](notebooks/) | `quickstart`; `data_processing` and `traditional_methods`, which reproduce the paper's data preparation and LED / CFD reference on the lab's full dataset (not distributed) |
+| [benchmarks/](benchmarks/) | shared vs per-detector models |
+| [tests/](tests/) | `pytest`, on synthetic pulses |
+| [docs/](docs/) | figures |
+
+The code exactly as published with the paper, and the earlier approaches it compared (mean-pulse alignment, fixed-window and threshold methods), are in the git tag [`paper-2026`](https://github.com/wjosefw/MLTiming/tree/paper-2026).
+
+## Tests
+
+```bash
+pytest
+```
+
+## Citation
+
+If you use MLTiming, please cite the paper (GitHub's "Cite this repository" button gives it from [CITATION.cff](CITATION.cff)):
+
+```bibtex
+@article{mltiming2026,
+  title   = {MLTiming: Pairwise-Constrained Learning for Improving Timing Resolution in TOF-PET},
+  author  = {Avellaneda, Jos{\'e} A. and S{\'a}nchez-Tembleque, Victor and Caballero Rodr{\'i}guez, Miriam and
+             Fraile, Luis M. and Ud{\'i}as, Jos{\'e} M. and Herraiz, Joaqu{\'i}n L.},
+  journal = {IEEE Transactions on Radiation and Plasma Medical Sciences},
+  year    = {2026},
+  doi     = {10.1109/TRPMS.2026.3673922}
+}
+```
+
+## License
+
+[MIT](LICENSE)

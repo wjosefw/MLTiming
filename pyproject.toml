@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mltiming"
+dynamic = ["version"]
+description = "Pairwise-constrained learning of radiation-detector timing from singles (TOF-PET)"
+readme = "README.md"
+license = {file = "LICENSE"}
+requires-python = ">=3.10"
+authors = [{name = "The MLTiming authors"}]
+keywords = ["TOF-PET", "timing", "coincidence time resolution", "deep learning"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.13",
+    "matplotlib>=3.8",
+    "torch>=2.3",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+notebooks = ["jupyter"]
+kan = ["efficient-kan @ git+https://github.com/Blealtan/efficient-kan.git"]
+
+[project.scripts]
+mltiming = "mltiming.cli:main"
+
+[project.urls]
+Repository = "https://github.com/wjosefw/MLTiming"
+Paper = "https://doi.org/10.1109/TRPMS.2026.3673922"
+
+[tool.setuptools.dynamic]
+version = {attr = "mltiming.__version__"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]

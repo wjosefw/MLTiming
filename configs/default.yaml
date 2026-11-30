@@ -1,0 +1,25 @@
+# MLTiming training settings. Pass with `mltiming train --config configs/default.yaml`; any key left out
+# keeps its default (src/mltiming/config.py), and --model-type / --epochs / --seed / --time-step override it.
+
+# Data
+time_step: 0.2            # sampling step of your data (ns)
+
+# Crop and virtual pairs, in ns (they carry over to another sampling rate). Training prints how far up
+# the rising edge the network sees; the best results were at ~15-18 % of the maximum.
+threshold: 0.1            # crop reference: crossing of this fraction of the maximum
+before_ns: 1.6            # kept before the crossing (at least ~1.6 ns)
+after_ns: 1.0             # kept after it (~1.0-1.2 ns)
+max_delay_ns: 1.0         # max delay of each virtual-pair member, comparable to after_ns
+
+# Model
+model_type: CNN           # CNN, MLPWAVE (MLP on the crop), MLP (on moments) or KAN (on moments)
+num_neurons: 16           # MLP / MLPWAVE hidden layer width
+moments_order: 3          # MLP / KAN inputs
+kan_architecture: [3, 5, 1, 1]
+normalization_method: min-max   # of the moments: min-max or standardization
+
+# Training
+seed: 42
+batch_size: 32
+epochs: 750
+learning_rate: 1.0e-5

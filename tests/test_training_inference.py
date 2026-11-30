@@ -1,0 +1,68 @@
+import json
+
+import numpy as np
+import pytest
+import torch
+
+from mltiming.config import Config, load_config
+from mltiming.inference import load_checkpoint, predict, time_of_flight
+from mltiming.models import CNN, MLP, build_model
+from mltiming.training import train_model
+
+from conftest import delay, make_pulses
+
+
+def test_models_take_crops_with_or_without_channel_axis():
+    cnn = CNN(13).eval()
+    x = torch.rand(4, 13)
+    assert torch.equal(cnn(x), cnn(x[:, None, :])) and cnn(x).shape == (4, 1)
+    assert MLP(n_inputs = 3, n_neurons = 8)(torch.rand(4, 3)).shape == (4, 1)
+    with pytest.raises(ValueError):
+        build_model({'model_type': 'RNN', 'before_samples': 8, 'after_samples': 5})
+
+
+def test_config_from_yaml(tmp_path):
+    path = tmp_path / 'c.yaml'
+    path.write_text('epochs: 7\ntime_step: 0.1\n')
+    cfg = load_config(str(path), seed = 3, model_type = None)
+    assert (cfg.epochs, cfg.seed, cfg.model_type) == (7, 3, 'CNN')
+    assert (cfg.before, cfg.after) == (16, 10)
+    path.write_text('epoch: 7\n')
+    with pytest.raises(ValueError, match = 'Unknown'):
+        load_config(str(path))
+
+
+@pytest.mark.parametrize('model_type', ['CNN', 'MLPWAVE', 'MLP'])
+def test_train_save_and_predict(tmp_path, model_type):
+    train, val, test = make_pulses(300, seed = 1), make_pulses(100, seed = 2), make_pulses(50, seed = 3)
+    cfg = Config(epochs = 2, model_type = model_type)
+    model, metadata, history = train_model(train, val, cfg, name = 'm', output_dir = str(tmp_path),
+                                           figures_dir = str(tmp_path / 'fig'), device = torch.device('cpu'))
+    assert (tmp_path / 'm.pt').exists() and json.load(open(tmp_path / 'm.json'))['model_type'] == model_type
+    assert history['val_predictions'].shape == (2, 100, 2)
+    times = predict(str(tmp_path / 'm'), test)
+    assert times.shape == (50,) and np.all(np.isfinite(times))
+    # A whole-sample delay of the record moves the crop with it: the time moves by exactly that delay
+    delayed = delay(test, 4)
+    np.testing.assert_allclose(predict(str(tmp_path / 'm.pt'), delayed) - times, 4 * 0.2, atol = 1e-6)
+
+
+def test_checkpoint_without_extension_still_loads(tmp_path):
+    train_model(make_pulses(200), make_pulses(50, seed = 1), Config(epochs = 1), name = 'm',
+                output_dir = str(tmp_path), figures_dir = str(tmp_path), device = torch.device('cpu'))
+    (tmp_path / 'm.pt').rename(tmp_path / 'm')          # the format saved before MLTiming 0.1
+    model, metadata = load_checkpoint(str(tmp_path / 'm'))
+    assert metadata['model_type'] == 'CNN'
+
+
+def test_time_of_flight_with_shared_and_separate_checkpoints(tmp_path):
+    a, b = make_pulses(200, seed = 1), make_pulses(200, decay = 12.0, seed = 2)
+    train_model(a, make_pulses(50, seed = 3), Config(epochs = 1), name = 'a', output_dir = str(tmp_path),
+                figures_dir = str(tmp_path), device = torch.device('cpu'))
+    loaded = load_checkpoint(str(tmp_path / 'a'))
+    t0, t1, tof = time_of_flight(loaded, a, b)
+    np.testing.assert_allclose(tof, t0 - t1)
+    _, _, tof2 = time_of_flight([str(tmp_path / 'a')] * 2, a, b)
+    np.testing.assert_allclose(tof, tof2)
+    with pytest.raises(ValueError, match = 'numbers of events'):
+        time_of_flight(loaded, a, b[:10])

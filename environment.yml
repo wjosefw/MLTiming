@@ -1,12 +1,9 @@
-name: DT_env
+# conda env create -f environment.yml && conda activate mltiming
+name: mltiming
 channels:
   - conda-forge
 dependencies:
   - python=3.12
-  - numpy>=1.26
-  - scipy>=1.13
-  - matplotlib>=3.8
-  - jupyter
   - pip
   - pip:
-      - torch>=2.3          # the pip wheel includes CUDA on Linux; a CPU works too
+      - -e .[dev,notebooks]     # the package and its dependencies (pyproject.toml); torch's pip wheel includes CUDA on Linux

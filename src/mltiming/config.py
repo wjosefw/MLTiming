@@ -1,39 +1,59 @@
+"""Training settings: defaults here, overridden by a YAML file (configs/default.yaml) and command-line flags."""
 import math
-import torch
-from pathlib import Path
+from dataclasses import asdict, dataclass, field, fields
 
-# General settings
-seed = 42
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+import yaml
 
-# Training parameters
-batch_size = 32
-epochs = 750
-learning_rate = 1e-5
-Num_Neurons = 16
-normalization_method = 'min-max'
-moments_order = 3
-architecture = [moments_order, 5, 1, 1]    # KAN architecture
-model_type = 'CNN' # Type of model to train CNN, MLP, MLPWAVE and KAN available
 
-# Data settings
-time_step = 0.2  # Time step of your data (ns)
-nbins = 51       # Number of histogram bins
-threshold = 0.1  # Reference threshold crop pulses (fraction of the maximum)
+@dataclass
+class Config:
+    # Data
+    time_step: float = 0.2            # sampling step of your data (ns)
 
-# Crop window and virtual-pair delays, in ns: they carry over to another sampling rate in ns, not in samples.
-# The network should see the rising edge up to ~15-18 % of the maximum; MLTiming.py prints the level for your data.
-before_ns = 1.6  # Kept before the threshold crossing (at least ~1.6 ns)
-after_ns = 1.0   # Kept after it (~1.0-1.2 ns)
-delay_time = 1   # Max delay of each virtual-pair member (ns), comparable to after_ns
-before = math.ceil(before_ns / time_step - 1e-9)   # in samples: 8 and 5 at 0.2 ns
-after = math.ceil(after_ns / time_step - 1e-9)
+    # Crop and virtual pairs, in ns: they carry over to another sampling rate in ns, not in samples.
+    # The network should see the rising edge up to ~15-18 % of the maximum; training prints the level for your data.
+    threshold: float = 0.1            # crop reference: crossing of this fraction of the maximum
+    before_ns: float = 1.6            # kept before the crossing (at least ~1.6 ns)
+    after_ns: float = 1.0             # kept after it (~1.0-1.2 ns)
+    max_delay_ns: float = 1.0         # max delay of each virtual-pair member, comparable to after_ns
 
-# Paths
-BASE_DIR = Path(__file__).resolve().parent #Get parent directory of the file
-MODEL_SAVE_DIR = BASE_DIR / "Trained_Models"
-FIGURES_DIR = BASE_DIR / "figures"
+    # Model
+    model_type: str = 'CNN'           # CNN, MLPWAVE (MLP on the crop), MLP (on moments) or KAN (on moments)
+    num_neurons: int = 16             # MLP / MLPWAVE hidden layer width
+    moments_order: int = 3            # MLP / KAN inputs
+    kan_architecture: list = field(default_factory = lambda: [3, 5, 1, 1])
+    normalization_method: str = 'min-max'   # of the moments: 'min-max' or 'standardization'
 
-# Indicate path to your training/val data (numpy array of (M,N) dimensions)
-train_data_path = "sample_data/sample_data_pos0_train.npy"
-validation_data_path = "sample_data/sample_data_pos0_val.npy"
+    # Training
+    seed: int = 42
+    batch_size: int = 32
+    epochs: int = 750
+    learning_rate: float = 1e-5
+
+    @property
+    def before(self):
+        """Crop samples before the edge sample (8 at 0.2 ns)."""
+        return math.ceil(self.before_ns / self.time_step - 1e-9)
+
+    @property
+    def after(self):
+        """Crop samples from the edge sample on (5 at 0.2 ns)."""
+        return math.ceil(self.after_ns / self.time_step - 1e-9)
+
+    def to_dict(self):
+        return asdict(self)
+
+
+def load_config(path = None, **overrides):
+    """Config from defaults, then the YAML file at `path` (if given), then the keyword overrides
+    (None values are ignored). Unknown keys raise ValueError."""
+    values = {}
+    if path is not None:
+        with open(path) as f:
+            values.update(yaml.safe_load(f) or {})
+    values.update({k: v for k, v in overrides.items() if v is not None})
+    known = {f.name for f in fields(Config)}
+    unknown = sorted(set(values) - known)
+    if unknown:
+        raise ValueError(f"Unknown config key(s): {', '.join(unknown)}. Known: {', '.join(sorted(known))}.")
+    return Config(**values)

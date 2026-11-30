@@ -1,113 +1,71 @@
-import os
+"""Timestamps from a trained checkpoint, and the coincidence time-of-flight of two detectors."""
 import json
+import os
+
 import numpy as np
 import torch
-import argparse
-import matplotlib
-matplotlib.use('Agg')                 # figures are saved, never shown
-import matplotlib.pyplot as plt
 
-# Import functions
-from functions import (momentos, normalize_given_params,
-                       extract_signal_window_by_fraction, select_channel,
-                       calculate_gaussian_center, plot_gaussian, get_gaussian_params)
-from Models import build_model
+from .models import build_model
+from .preprocessing import crop_pulses
+from .training import model_features
 
-# Construct parser
-parser = argparse.ArgumentParser()
-parser.add_argument('--data', type = str, required = True, help = 'Path to data (.npy or .npz with key "data")')
-parser.add_argument('--checkpoint', type = str, required = True, help = 'Path to a checkpoint saved by train_loop (its `<checkpoint>.json` metadata sidecar is loaded automatically)')
-parser.add_argument('--checkpoint2', type = str, required = False, help = 'Path to a second checkpoint (detector 1). If given, both channels of --data are inferred and the coincidence time resolution is reported')
-parser.add_argument('--channel', type = int, required = False, help = 'Detector channel to select if --data has shape (N, M, 2) and --checkpoint2 is not given')
-parser.add_argument('--output', type = str, default = 'output_timing.txt', help = 'Path to write the predicted timestamps (or TOF, in coincidence mode) to; the histogram is saved next to it as <output>.png')
-parser.add_argument('--nbins', type = int, default = 51, help = 'Number of histogram bins for the prediction/TOF histograms')
-args = parser.parse_args()
 
-# -------------------------------------------------------------------------
-# ---------------------------- PREDICT ------------------------------------
-# -------------------------------------------------------------------------
+def _checkpoint_paths(path):
+    """(weights, metadata) paths of a checkpoint given as 'name', 'name.pt' or 'name.json'.
+    Checkpoints saved before MLTiming 0.1 have no extension on the weights file."""
+    path = str(path)
+    stem = path[:-3] if path.endswith('.pt') else path[:-5] if path.endswith('.json') else path
+    weights = f'{stem}.pt' if os.path.isfile(f'{stem}.pt') else stem
+    return weights, f'{stem}.json'
 
-def predict(checkpoint_path, pulses):
-    """Timestamps (ns from the first sample) of pulses (N, M) by a checkpoint saved by train_loop:
-    its '<checkpoint>.json' metadata gives the model and the preprocessing (crop, moments)."""
-    metadata_path = f'{checkpoint_path}.json'
-    if not os.path.isfile(metadata_path):
-        raise FileNotFoundError(
-            f"No metadata file found at '{metadata_path}'. Inference requires the "
-            "'<checkpoint>.json' sidecar written by train_loop() alongside the checkpoint."
-        )
+
+def load_checkpoint(path, device = 'cpu'):
+    """The model and metadata of a checkpoint saved by training.train_model (path: 'name', 'name.pt' or 'name.json')."""
+    weights, metadata_path = _checkpoint_paths(path)
+    for p in (weights, metadata_path):
+        if not os.path.isfile(p):
+            raise FileNotFoundError(f"Checkpoint file '{p}' not found: a checkpoint is a weights file and its "
+                                    "'.json' metadata, both written by training.")
     with open(metadata_path) as f:
         metadata = json.load(f)
-
-    time_step = metadata['time_step_ns']
-    crops, edge = extract_signal_window_by_fraction(pulses, time_step, fraction = metadata['crossing_threshold'],
-                                                    window_low = metadata['before_samples'], window_high = metadata['after_samples'])
-
     model = build_model(metadata)
-    model.load_state_dict(torch.load(checkpoint_path, weights_only = True))
-    model.eval()
+    model.load_state_dict(torch.load(weights, map_location = device, weights_only = True))
+    model.to(device).eval()
+    return model, metadata
 
+
+def predict(checkpoint, pulses, device = 'cpu', batch_size = 65536):
+    """
+    Timestamps (ns from the first sample, up to a constant of the model) of one detector's pulses
+    (N, M), max-normalised as in training. checkpoint: a path, or the (model, metadata) of
+    load_checkpoint. Returns (N,).
+    """
+    model, metadata = load_checkpoint(checkpoint, device) if isinstance(checkpoint, (str, os.PathLike)) else checkpoint
+    crops, edge = crop_pulses(pulses, metadata['crossing_threshold'], metadata['before_samples'], metadata['after_samples'])
+    features = np.asarray(model_features(crops, metadata), dtype = np.float32)
+    out = []
     with torch.no_grad():
-        if metadata['model_type'] in ('CNN', 'MLPWAVE'):
-            pred = model(torch.tensor(crops))
-        else:   # MLP, KAN: on the normalised moments of the crop
-            moments = momentos(crops[:, :, None], order = metadata['moments_order'])[:, :, 0]
-            params = (np.array(metadata['normalization_params_min']), np.array(metadata['normalization_params_max']))
-            moments = normalize_given_params(moments, params, method = metadata['normalization_method'])
-            pred = model(torch.tensor(moments).float())
-
+        for i in range(0, len(features), batch_size):
+            out.append(model(torch.from_numpy(features[i:i + batch_size]).to(device)).squeeze(-1).cpu().numpy())
     # Back on the record: the network's time is up to a constant of its own, so the edge sample is enough
-    return np.squeeze(pred.numpy()) + time_step * edge
-
-# -------------------------------------------------------------------------
-# ------------------------------ RESULTS ----------------------------------
-# -------------------------------------------------------------------------
-
-def save_figure():
-    """Save the current figure next to the output file, as <output>.png."""
-    path = os.path.splitext(args.output)[0] + '.png'
-    plt.savefig(path)
-    plt.close()
-    print('Saved', path)
+    return np.concatenate(out).astype(np.float64) + metadata['time_step_ns'] * edge
 
 
-data = np.load(args.data)
-if args.data.endswith('.npz'):
-    data = data['data']
-
-if args.checkpoint2 is None:
-    pulses = select_channel(data, channel = args.channel)
-    print('Number of events to infer:', pulses.shape[0])
-    times = predict(args.checkpoint, pulses)
-
-    plt.figure()
-    plt.hist(times, bins = args.nbins)
-    plt.xlabel('Predicted time (ns)')
-    plt.ylabel('Counts')
-    save_figure()
-
-    np.savetxt(args.output, times.flatten(), fmt = '%.6f')
-
-else:
-    if data.ndim != 3:
-        raise ValueError('Coincidence mode (--checkpoint2) needs data of shape (N, M, 2).')
-    print('Number of events to infer:', data.shape[0])
-
-    # Coincidence time resolution
-    TOF = predict(args.checkpoint, data[:, :, 0]) - predict(args.checkpoint2, data[:, :, 1])
-
-    # Centre on the median first: real detector pairs can be offset by far more than the CTR (cables, DRS4 channels)
-    median = np.median(TOF)
-    centroid = median + calculate_gaussian_center((TOF - median)[np.newaxis, :], nbins = args.nbins, limit = 6)[0]
-    (H, x0, FWHM), errors = get_gaussian_params(TOF, centroid, nbins = args.nbins, range = 0.6)
-
-    print(f'Offset (peak of the TOF distribution): {(centroid + x0)*1000:.2f} ps')
-    print(f'CTR resolution (FWHM): {FWHM*1000:.2f} ps')
-
-    plt.figure()
-    plot_gaussian(TOF, centroid, nbins = args.nbins, range = 0.6, label = 'Coincidence TOF')
-    plt.xlabel(r'$\Delta t$ (ns)')
-    plt.ylabel('Counts')
-    save_figure()
-
-    np.savetxt(args.output, TOF, fmt = '%.6f')
+def time_of_flight(checkpoints, pulses_0, pulses_1, device = 'cpu'):
+    """
+    Coincidence time differences t0 - t1 (ns) of two detectors whose rows are the same events.
+    checkpoints: one checkpoint (a model shared by both detectors) or one per detector.
+    Returns (t0, t1, tof).
+    """
+    if len(pulses_0) != len(pulses_1):
+        raise ValueError(f"The two detectors have different numbers of events ({len(pulses_0)} and {len(pulses_1)}): "
+                         "coincidence needs row i of both to be the same event.")
+    loaded = isinstance(checkpoints, tuple) and len(checkpoints) == 2 and isinstance(checkpoints[1], dict)
+    checkpoints = [checkpoints] if loaded or isinstance(checkpoints, (str, os.PathLike)) else list(checkpoints)
+    if len(checkpoints) == 1:
+        checkpoints = checkpoints * 2
+    if len(checkpoints) != 2:
+        raise ValueError(f"Give one checkpoint (shared) or two (one per detector), got {len(checkpoints)}.")
+    t0 = predict(checkpoints[0], pulses_0, device = device)
+    t1 = predict(checkpoints[1], pulses_1, device = device)
+    return t0, t1, t0 - t1

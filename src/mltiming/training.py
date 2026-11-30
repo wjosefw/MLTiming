@@ -1,138 +1,229 @@
-import os
+"""Pairwise training on singles: a model is trained so that the difference of its outputs on the two
+members of a virtual pair (two delayed copies of one pulse) matches the difference of their delays."""
 import json
+import os
+import random
 import time
+
 import numpy as np
-import matplotlib.pyplot as plt
 import torch
-import torch.nn as nn
-import torch.optim as optim
-from torch.utils.data import DataLoader
-from typing import Optional
 
-from Config import device as default_device
+from . import __version__
+from .config import Config
+from .models import build_model, count_parameters
+from .preprocessing import apply_normalization, crop_pulses, edge_level_seen, moments, normalize, virtual_pairs
 
-#----------------------------------------------------------------------------------------------
-#----------------------------------------------------------------------------------------------
 
-def loss_MSE(outputs_0, outputs_1, labels):
-    """Pairwise loss: the predicted time difference of the two pair members against the label."""
+def set_seed(seed):
+    """Seed Python's, numpy's and torch's random generators (and make cuDNN deterministic)."""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+        torch.backends.cudnn.deterministic = True
+        torch.backends.cudnn.benchmark = False
+
+
+def default_device():
+    return torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+
+
+def pair_loss(outputs_0, outputs_1, labels):
+    """Mean squared error of the predicted time difference of the two pair members against the label."""
     return torch.mean((outputs_0 - outputs_1 - labels) ** 2)
 
-#----------------------------------------------------------------------------------------------
-#----------------------------------------------------------------------------------------------
 
-def plot_and_save_loss(
-    train_loss: torch.tensor,
-    val_loss: torch.tensor,
-    name: str = 'loss_plot.png',
-) -> None:
-    """
-    Plots and saves the training and validation loss curves.
-    """
-    # Convert tensors to numpy arrays (ensure they are on the CPU)
-    train_loss = train_loss.cpu().detach().numpy()
-    val_loss = val_loss.cpu().detach().numpy()
+def make_loader(inputs, labels, batch_size = 32, shuffle = True):
+    """DataLoader of (inputs, labels[:, None]) as float32 tensors."""
+    dataset = torch.utils.data.TensorDataset(torch.from_numpy(np.asarray(inputs)).float(),
+                                             torch.from_numpy(np.expand_dims(labels, axis = -1)).float())
+    return torch.utils.data.DataLoader(dataset, batch_size = batch_size, shuffle = shuffle)
 
+
+def plot_loss(train_loss, val_loss, path):
+    """Save the log10 training and validation loss curves to path."""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
     epochs = np.arange(1, len(train_loss) + 1)
-    plt.figure(figsize=(10, 6))
-    plt.plot(epochs, np.log10(train_loss.astype('float32')), label = 'Training Loss', color='blue')
-    plt.plot(epochs, np.log10(val_loss.astype('float32')), label = 'Validation Loss', color='orange')
-    plt.xlabel('Epochs')
-    plt.ylabel('Loss')
-    plt.title('Training and Validation Loss Over Epochs')
+    plt.figure(figsize = (10, 6))
+    plt.plot(epochs, np.log10(train_loss), label = 'Training loss', color = 'blue')
+    plt.plot(epochs, np.log10(val_loss), label = 'Validation loss', color = 'orange')
+    plt.xlabel('Epoch')
+    plt.ylabel('log10(loss)')
     plt.legend()
     plt.grid(True)
-    plt.savefig(name)
+    plt.savefig(path)
     plt.close()
 
-#----------------------------------------------------------------------------------------------
-#----------------------------------------------------------------------------------------------
 
-def train_loop(
-    model: nn.Module,
-    optimizer: optim.Optimizer,
-    train_loader: DataLoader,
-    val_loader: DataLoader,
-    EPOCHS: int = 75,
-    model_name: str = 'model',
-    model_dir: str = './Trained_Models',
-    figure_dir:  str = './figures',
-    test_tensor: Optional[torch.Tensor] = None,
-    device: torch.device = default_device,
-    *,
-    metadata: dict
-):
+def train_loop(model, optimizer, train_loader, val_loader, epochs, test_tensor = None, device = None,
+               loss_plot = None, log_every = 10):
     """
-    Pairwise training loop of any model of Models.build_model, with optional test-time inference.
-    Each batch holds pairs (N, F, 2): the model times each member, the loss compares the difference.
+    Pairwise training of any model of models.build_model. Each batch holds pairs (B, F, 2) and
+    labels (B, 1): the model times each member, the loss compares the difference with the label.
 
-    Returns (numpy): with test_tensor, (test_preds (EPOCHS, N_test), val_predictions (EPOCHS, N_val, 2));
-    without it, val_predictions only. The loss curves are saved to figure_dir as {model_name}_loss_plot.png;
-    the weights and their metadata (the dict build_model and Inference.py read) to model_dir.
+    test_tensor: optional single pulses (N_test, F), predicted at every epoch. loss_plot: optional path
+    the loss curves are saved to every log_every epochs.
+
+    Returns a dict of numpy arrays: train_loss (epochs,), val_loss (epochs,), val_predictions
+    (epochs, N_val, 2) and, with test_tensor, test_predictions (epochs, N_test).
     """
-    start_time = time.time()
+    device = device or default_device()
     model.to(device)
+    start = time.time()
 
-    has_test = test_tensor is not None
-    if has_test:
+    train_loss = np.zeros(epochs)
+    val_loss = np.zeros(epochs)
+    val_predictions = torch.zeros((epochs, len(val_loader.dataset), 2), device = device)
+    if test_tensor is not None:
         test_tensor = test_tensor.to(device)
-        test_preds = torch.zeros((EPOCHS, test_tensor.shape[0]), device=device)
+        test_predictions = torch.zeros((epochs, test_tensor.shape[0]), device = device)
 
-    train_loss_list = torch.zeros(EPOCHS, device=device)
-    val_loss_list = torch.zeros(EPOCHS, device=device)
-    val_predictions = torch.zeros((EPOCHS, len(val_loader.dataset), 2), device=device)
-
-    # ---------------- Training loop ---------------- #
-    for epoch in range(EPOCHS):
+    for epoch in range(epochs):
         model.train()
-        running_loss = 0.0
-
+        running = 0.0
         for inputs, labels in train_loader:
             inputs, labels = inputs.to(device), labels.to(device)
-            optimizer.zero_grad(set_to_none=True)
-            loss = loss_MSE(model(inputs[..., 0]), model(inputs[..., 1]), labels)
+            optimizer.zero_grad(set_to_none = True)
+            loss = pair_loss(model(inputs[..., 0]), model(inputs[..., 1]), labels)
             loss.backward()
             optimizer.step()
-            running_loss += loss.item()
+            running += loss.item()
+        train_loss[epoch] = running / max(1, len(train_loader))
 
-        train_epoch_loss = running_loss / max(1, len(train_loader))
-        train_loss_list[epoch] = train_epoch_loss
-
-        # ---------------- Validation & Test ---------------- #
         model.eval()
         with torch.no_grad():
-            if has_test:
-                test_preds[epoch, :] = model(test_tensor).squeeze()
+            if test_tensor is not None:
+                test_predictions[epoch] = model(test_tensor).squeeze(-1)
+            running, start_idx = 0.0, 0
+            for inputs, labels in val_loader:
+                inputs, labels = inputs.to(device), labels.to(device)
+                v0, v1 = model(inputs[..., 0]), model(inputs[..., 1])
+                running += pair_loss(v0, v1, labels).item()
+                val_predictions[epoch, start_idx:start_idx + len(v0), 0] = v0.squeeze(-1)
+                val_predictions[epoch, start_idx:start_idx + len(v0), 1] = v1.squeeze(-1)
+                start_idx += len(v0)
+            val_loss[epoch] = running / max(1, len(val_loader))
 
-            val_running = 0.0
-            start_idx = 0
-            for v_inputs, v_labels in val_loader:
-                v_inputs, v_labels = v_inputs.to(device), v_labels.to(device)
-                v0, v1 = model(v_inputs[..., 0]), model(v_inputs[..., 1])
-                val_running += loss_MSE(v0, v1, v_labels).item()
+        if epoch % log_every == 0 or epoch == epochs - 1:
+            print(f'Epoch {epoch + 1}/{epochs}: loss train {train_loss[epoch]:.6f}, val {val_loss[epoch]:.6f}', flush = True)
+            if loss_plot is not None:
+                plot_loss(train_loss[:epoch + 1], val_loss[:epoch + 1], loss_plot)
 
-                bsz = v0.shape[0]
-                val_predictions[epoch, start_idx:start_idx + bsz, 0] = v0.squeeze()
-                val_predictions[epoch, start_idx:start_idx + bsz, 1] = v1.squeeze()
-                start_idx += bsz
+    print(f'Training time {time.time() - start:.1f} s')
+    history = dict(train_loss = train_loss, val_loss = val_loss, val_predictions = val_predictions.cpu().numpy())
+    if test_tensor is not None:
+        history['test_predictions'] = test_predictions.cpu().numpy()
+    return history
 
-            val_epoch_loss = val_running / max(1, len(val_loader))
-            val_loss_list[epoch] = val_epoch_loss
 
-        if epoch % 10 == 0 or epoch == EPOCHS - 1:
-            os.makedirs(figure_dir, exist_ok = True)
-            plot_and_save_loss(train_loss_list[:epoch + 1], val_loss_list[:epoch + 1], name = os.path.join(figure_dir, f'{model_name}_loss_plot.png'))
-            print(f'EPOCH {epoch + 1}: LOSS train {train_epoch_loss:.6f}')
-            print(f'LOSS val {val_epoch_loss:.6f}')
-
-    print(f'Training time {time.time() - start_time} seconds')
-
-    # Save model weights and the metadata needed to rebuild the model and preprocessing at inference time
-    os.makedirs(model_dir, exist_ok = True)
-    torch.save(model.state_dict(), os.path.join(model_dir, f'{model_name}'))
-    with open(os.path.join(model_dir, f'{model_name}.json'), 'w') as f:
+def save_checkpoint(model, metadata, path):
+    """Save the weights to '<path>.pt' and the metadata (what build_model and inference need) to '<path>.json'."""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok = True)
+    torch.save(model.state_dict(), f'{path}.pt')
+    with open(f'{path}.json', 'w') as f:
         json.dump(metadata, f, indent = 2)
 
-    if has_test:
-        return test_preds.cpu().numpy(), val_predictions.cpu().numpy()
-    return val_predictions.cpu().numpy()
+
+def model_features(x, metadata):
+    """What the model reads from crops or pairs x (N, F) or (N, F, 2): x itself for CNN / MLPWAVE, its
+    normalised moments for MLP / KAN (with the normalisation params stored in metadata)."""
+    if metadata['model_type'] in ('CNN', 'MLPWAVE'):
+        return x
+    single = x.ndim == 2
+    m = moments(x[:, :, None] if single else x, order = metadata['moments_order'])
+    params = (np.array(metadata['normalization_params_min']), np.array(metadata['normalization_params_max']))
+    m = apply_normalization(m, params, method = metadata['normalization_method'])
+    return m[:, :, 0] if single else m
+
+
+def train_model(train_pulses, val_pulses, config = None, name = 'model', output_dir = 'Trained_Models',
+                figures_dir = 'figures', detectors = None, device = None, log_every = 10):
+    """
+    Train one MLTiming model on singles and save it.
+
+    train_pulses, val_pulses: (N, M) max-normalised pulses of one detector, or of several detectors
+    concatenated (a model shared by them). config: a Config (defaults if None). detectors: labels of
+    the detectors the pulses come from, stored in the metadata. log_every: epochs between progress lines.
+
+    Saves output_dir/name.pt and name.json, and figures_dir/name_{loss,val_delays,val_error}.png.
+    Returns (model, metadata, history), history as train_loop's.
+    """
+    cfg = config or Config()
+    set_seed(cfg.seed)
+    before, after = cfg.before, cfg.after
+
+    # Virtual pairs: two copies of each pulse, each delayed by a random whole number of samples, cut at the crop
+    _, edge_train = crop_pulses(train_pulses, cfg.threshold, before, after)
+    _, edge_val = crop_pulses(val_pulses, cfg.threshold, before, after)
+    train, y_train = virtual_pairs(train_pulses, edge_train, before, after, cfg.time_step, cfg.max_delay_ns)
+    val, y_val = virtual_pairs(val_pulses, edge_val, before, after, cfg.time_step, cfg.max_delay_ns)
+
+    level = edge_level_seen(train_pulses, cfg.time_step, after, cfg.max_delay_ns, threshold = cfg.threshold)
+    print(f'{name}: {len(train_pulses)} training and {len(val_pulses)} validation pulses. Window {before} + {after} '
+          f'samples, delays up to {cfg.max_delay_ns} ns: the network sees the rising edge up to {100 * level:.1f} % '
+          f'of the maximum (best results at ~15-18 %; adjust after_ns / max_delay_ns otherwise)', flush = True)
+
+    params = None
+    if cfg.model_type in ('MLP', 'KAN'):
+        train, params = normalize(moments(train, order = cfg.moments_order), method = cfg.normalization_method)
+        val = apply_normalization(moments(val, order = cfg.moments_order), params, method = cfg.normalization_method)
+
+    metadata = {
+        'mltiming_version': __version__,
+        'model_type': cfg.model_type,
+        'architecture': cfg.kan_architecture,
+        'num_neurons': cfg.num_neurons,
+        'moments_order': cfg.moments_order,
+        'time_step_ns': cfg.time_step,
+        'crossing_threshold': cfg.threshold,
+        'before_samples': before,
+        'after_samples': after,
+        'max_delay_ns': cfg.max_delay_ns,
+        'normalization_method': cfg.normalization_method,
+        'normalization_params_min': params[0].tolist() if params is not None else None,
+        'normalization_params_max': params[1].tolist() if params is not None else None,
+        'detectors': detectors,
+        'shared': detectors is not None and len(detectors) > 1,
+        'seed': cfg.seed,
+        'epochs': cfg.epochs,
+    }
+
+    train_loader = make_loader(train, y_train, batch_size = cfg.batch_size, shuffle = True)
+    val_loader = make_loader(val, y_val, batch_size = len(val), shuffle = False)
+    model = build_model(metadata)
+    print(f'{cfg.model_type}: {count_parameters(model)} parameters')
+    optimizer = torch.optim.AdamW(model.parameters(), lr = cfg.learning_rate)
+
+    os.makedirs(figures_dir, exist_ok = True)
+    history = train_loop(model, optimizer, train_loader, val_loader, cfg.epochs, device = device,
+                         loss_plot = os.path.join(figures_dir, f'{name}_loss.png'), log_every = log_every)
+    save_checkpoint(model, metadata, os.path.join(output_dir, name))
+    print('Saved', os.path.join(output_dir, f'{name}.pt'))
+
+    pred = history['val_predictions'][-1]
+    error = (pred[:, 0] - pred[:, 1]) - y_val
+    print(f'{name}: validation MAE {np.mean(np.abs(error)):.4f} ns')
+    _validation_figures(pred[:, 0] - pred[:, 1], y_val, os.path.join(figures_dir, name))
+    return model, metadata, history
+
+
+def _validation_figures(predicted, target, prefix):
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    plt.figure()
+    plt.hist(predicted, bins = 51, alpha = 0.5, label = 'Predicted delays')
+    plt.hist(target, bins = 51, alpha = 0.5, label = 'Target delays')
+    plt.xlabel('Delay difference (ns)')
+    plt.legend()
+    plt.savefig(f'{prefix}_val_delays.png')
+    plt.close()
+    plt.figure()
+    plt.plot(target, predicted - target, 'b.', markersize = 1.5)
+    plt.xlabel('Target delay difference (ns)')
+    plt.ylabel('Prediction error (ns)')
+    plt.savefig(f'{prefix}_val_error.png')
+    plt.close()

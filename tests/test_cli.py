@@ -1,0 +1,68 @@
+import numpy as np
+import pytest
+
+from mltiming.cli import main
+
+
+def run_train(files, out, *extra):
+    main(['train', '--data', *files['train'], '--val-data', *files['val'], '--epochs', '1',
+          '--output-dir', str(out), '--figures-dir', str(out / 'fig'), *extra])
+
+
+def split_channels(path, tmp_path, split):
+    """The two channels of an (N, M, 2) file as two (N, M) files."""
+    data = np.load(path)
+    paths = [str(tmp_path / f'det{k}_{split}.npy') for k in (0, 1)]
+    for k in (0, 1):
+        np.save(paths[k], data[:, :, k])
+    return paths
+
+
+def test_coincidence_file_and_two_files_give_the_same_tof(coincidence_files, tmp_path):
+    out = tmp_path / 'models'
+    run_train({s: [coincidence_files[s]] for s in ('train', 'val')}, out)
+    assert (out / 'CNN_ch0.pt').exists() and (out / 'CNN_ch1.pt').exists()
+
+    one = tmp_path / 'one.txt'
+    main(['infer', '--checkpoint', str(out / 'CNN_ch0'), str(out / 'CNN_ch1'),
+          '--data', coincidence_files['test'], '--output', str(one)])
+    two = tmp_path / 'two.txt'
+    main(['infer', '--checkpoint', str(out / 'CNN_ch0'), str(out / 'CNN_ch1'),
+          '--data', *split_channels(coincidence_files['test'], tmp_path, 'test'), '--output', str(two)])
+    a, b = np.loadtxt(one), np.loadtxt(two)
+    assert a.shape == (200, 3) and (tmp_path / 'one.png').exists()
+    np.testing.assert_allclose(a, b)
+
+
+def test_train_one_detector_per_file_and_shared(coincidence_files, tmp_path):
+    files = {s: split_channels(coincidence_files[s], tmp_path, s) for s in ('train', 'val')}
+    out = tmp_path / 'models'
+    run_train(files, out)
+    assert (out / 'CNN_det0_train.pt').exists() and (out / 'CNN_det1_train.pt').exists()
+    run_train(files, out, '--shared')
+    assert (out / 'CNN_shared.pt').exists()
+    single = tmp_path / 'single.txt'
+    main(['infer', '--checkpoint', str(out / 'CNN_shared'), '--data', coincidence_files['test'],
+          '--channels', '1', '--output', str(single)])
+    assert np.loadtxt(single).shape == (200,)
+    shared = tmp_path / 'shared.txt'
+    main(['infer', '--checkpoint', str(out / 'CNN_shared'), '--data', coincidence_files['test'], '--output', str(shared)])
+    np.testing.assert_allclose(np.loadtxt(shared)[:, 1], np.loadtxt(single))
+
+
+def test_train_without_validation_files_holds_out_a_fraction(coincidence_files, tmp_path, capsys):
+    main(['train', '--data', coincidence_files['train'], '--channels', '0', '--epochs', '1',
+          '--output-dir', str(tmp_path), '--figures-dir', str(tmp_path)])
+    assert 'last 25 %' in capsys.readouterr().out and (tmp_path / 'CNN_ch0.pt').exists()
+    main(['train', '--data', coincidence_files['train'], '--channels', '1', '--epochs', '1', '--name', 'mine',
+          '--output-dir', str(tmp_path), '--figures-dir', str(tmp_path)])
+    assert (tmp_path / 'mine.pt').exists()
+
+
+def test_infer_rejects_misaligned_files(coincidence_files, tmp_path):
+    run_train({s: [coincidence_files[s]] for s in ('train', 'val')}, tmp_path)
+    np.save(tmp_path / 'short.npy', np.load(coincidence_files['test'])[:50, :, 0])
+    np.save(tmp_path / 'long.npy', np.load(coincidence_files['test'])[:, :, 1])
+    with pytest.raises(SystemExit, match = 'different numbers of events'):
+        main(['infer', '--checkpoint', str(tmp_path / 'CNN_ch0'), '--data', str(tmp_path / 'short.npy'),
+              str(tmp_path / 'long.npy')])

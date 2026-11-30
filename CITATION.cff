@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+message: "If you use MLTiming, please cite the paper below."
+title: "MLTiming"
+type: software
+version: 0.1.0
+license: MIT
+repository-code: "https://github.com/wjosefw/MLTiming"
+authors: &authors
+  - family-names: Avellaneda
+    given-names: José A.
+  - family-names: Sánchez-Tembleque
+    given-names: Victor
+  - family-names: Caballero Rodríguez
+    given-names: Miriam
+  - family-names: Fraile
+    given-names: Luis M.
+  - family-names: Udías
+    given-names: José M.
+  - family-names: Herraiz
+    given-names: Joaquín L.
+preferred-citation:
+  type: article
+  title: "MLTiming: Pairwise-Constrained Learning for Improving Timing Resolution in TOF-PET"
+  authors: *authors
+  journal: "IEEE Transactions on Radiation and Plasma Medical Sciences"
+  year: 2026
+  doi: "10.1109/TRPMS.2026.3673922"

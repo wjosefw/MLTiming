@@ -1,32 +1,26 @@
-# Ignore Python virtual environment
-venv/
-DT_venv/
-
-# Ignore compiled Python files
+# Python
 __pycache__/
-*.pyc
-*.pyo
-
-# Ignore environment variables
-.env
-
-# Ignore logs
-*.log
-
-# Ignore temporary editor files
-*.swp
-*.swo
-
-# Ignore build directories
+*.py[cod]
+*.egg-info/
 build/
 dist/
+.pytest_cache/
+venv/
+.venv/
 
-# Ignore macOS system files
+# Editors and OS
+*.swp
+*.swo
 .DS_Store
+.env
 
-# Data, models and outputs
+# Data, models and outputs (the sample data is downloaded separately, see the README)
+sample_data/
 Pulsos15CM20250130_version2/
 Trained_Models/
 predictions/
-efficient_kan/
 figures/
+benchmark_models/
+efficient_kan/
+notebooks/*.png
+*.log
