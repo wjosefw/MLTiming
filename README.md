@@ -104,9 +104,14 @@ The [quickstart notebook](notebooks/quickstart.ipynb) goes through the same step
 
 ## One model per detector, or one shared model
 
-Since training uses singles only, one model can also learn from the pulses of several detectors pooled (`--shared`): more training data, and one model to maintain. [benchmarks/](benchmarks/) compares the two on two detector pairs:
+Since training uses singles only, one model can also learn from the pulses of several detectors pooled (`--shared`), and then times all of them. On the sample data (CNN, 500 epochs, seed 42, as in the [quickstart](notebooks/quickstart.ipynb)):
 
-SHARED_MODEL_RESULTS
+| Models | CTR (ps) | Training time |
+|---|---|---|
+| One per detector (`CNN_ch0`, `CNN_ch1`) | 238.7 ± 1.0 | 10 + 12 min |
+| One shared (`CNN_shared`) | 240.4 ± 1.2 | 15 min |
+
+The two are the same within the fit errors (one seed), and the shared model takes one training run for both detectors.
 
 ## Sample data
 
@@ -126,7 +131,6 @@ mltiming infer --checkpoint Trained_Models/CNN_ch0 Trained_Models/CNN_ch1 --data
 | [src/mltiming/](src/mltiming/) | the package: `preprocessing` (normalisation, crop, virtual pairs), `models`, `training`, `inference`, `analysis` (Gaussian fits, CTR), `traditional` (LED, CFD), `data` (loading, detectors), `config`, `cli` |
 | [configs/](configs/) | default training settings |
 | [notebooks/](notebooks/) | `quickstart`; `data_processing` and `traditional_methods`, which reproduce the paper's data preparation and LED / CFD reference on the lab's full dataset (not distributed) |
-| [benchmarks/](benchmarks/) | shared vs per-detector models |
 | [tests/](tests/) | `pytest`, on synthetic pulses |
 | [docs/](docs/) | figures |
 
