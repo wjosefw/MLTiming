@@ -10,8 +10,9 @@ import torch
 
 from . import __version__
 from .config import Config
-from .models import build_model, count_parameters
-from .preprocessing import apply_normalization, crop_pulses, edge_level_seen, moments, normalize, virtual_pairs
+from .models import CNN_MIN_POINTS, build_model, count_parameters
+from .preprocessing import (apply_normalization, crop_pulses, edge_level_seen, moments, normalize, virtual_pairs,
+                            window_from_singles)
 
 
 def set_seed(seed):
@@ -147,24 +148,39 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     train_pulses, val_pulses: (N, M) max-normalised pulses of one detector, or of several detectors
     concatenated (a model shared by them). config: a Config (defaults if None). detectors: labels of
     the detectors the pulses come from, stored in the metadata. log_every: epochs between progress lines.
+    The crop and the delays come from the config, or, where it leaves them unset (the default), from
+    preprocessing.window_from_singles on train_pulses (for a shared model: on all its detectors' pulses).
 
     Saves output_dir/name.pt and name.json, and figures_dir/name_{loss,val_delays,val_error}.png.
     Returns (model, metadata, history), history as train_loop's.
     """
     cfg = config or Config()
     set_seed(cfg.seed)
-    before, after = cfg.before, cfg.after
+    # Crop and delays: measured on the training pulses unless set in the config
+    window = None
+    if None in (cfg.before_ns, cfg.after_ns, cfg.max_delay_ns):
+        window = window_from_singles(train_pulses, cfg.time_step, cfg.threshold)
+        print(f"{name}: baseline noise {100 * window['noise_sd']:.2f} % of the maximum -> window "
+              f"{window['before']} + {window['after']} samples, delays up to {window['max_delay_ns']:g} ns "
+              f"(crop ends at {100 * window['end_level']:.0f} % of the edge)", flush = True)
+    before = window['before'] if cfg.before_ns is None else cfg.before
+    after = window['after'] if cfg.after_ns is None else cfg.after
+    max_delay = window['max_delay_ns'] if cfg.max_delay_ns is None else cfg.max_delay_ns
+    if cfg.model_type == 'CNN' and before + after < CNN_MIN_POINTS:
+        print(f'{name}: the CNN needs at least {CNN_MIN_POINTS} samples; {CNN_MIN_POINTS - before - after} more '
+              'baseline samples added before the crossing (extra baseline does not hurt timing)', flush = True)
+        before = CNN_MIN_POINTS - after
 
     # Virtual pairs: two copies of each pulse, each delayed by a random whole number of samples, cut at the crop
     _, edge_train = crop_pulses(train_pulses, cfg.threshold, before, after)
     _, edge_val = crop_pulses(val_pulses, cfg.threshold, before, after)
-    train, y_train = virtual_pairs(train_pulses, edge_train, before, after, cfg.time_step, cfg.max_delay_ns)
-    val, y_val = virtual_pairs(val_pulses, edge_val, before, after, cfg.time_step, cfg.max_delay_ns)
+    train, y_train = virtual_pairs(train_pulses, edge_train, before, after, cfg.time_step, max_delay)
+    val, y_val = virtual_pairs(val_pulses, edge_val, before, after, cfg.time_step, max_delay)
 
-    level = edge_level_seen(train_pulses, cfg.time_step, after, cfg.max_delay_ns, threshold = cfg.threshold)
+    level = edge_level_seen(train_pulses, cfg.time_step, after, max_delay, threshold = cfg.threshold)
     print(f'{name}: {len(train_pulses)} training and {len(val_pulses)} validation pulses. Window {before} + {after} '
-          f'samples, delays up to {cfg.max_delay_ns} ns: the network sees the rising edge up to {100 * level:.1f} % '
-          f'of the maximum (best results at ~15-18 %; adjust after_ns / max_delay_ns otherwise)', flush = True)
+          f'samples, delays up to {max_delay:g} ns: on average the network sees the rising edge up to '
+          f'{100 * level:.1f} % of the maximum', flush = True)
 
     params = None
     if cfg.model_type in ('MLP', 'KAN'):
@@ -181,7 +197,9 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
         'crossing_threshold': cfg.threshold,
         'before_samples': before,
         'after_samples': after,
-        'max_delay_ns': cfg.max_delay_ns,
+        'max_delay_ns': max_delay,
+        'window': 'measured' if window is not None else 'config',
+        'baseline_noise': window['noise_sd'] if window is not None else None,
         'normalization_method': cfg.normalization_method,
         'normalization_params_min': params[0].tolist() if params is not None else None,
         'normalization_params_max': params[1].tolist() if params is not None else None,

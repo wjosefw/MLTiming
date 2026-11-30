@@ -3,6 +3,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 MODEL_TYPES = ('CNN', 'MLPWAVE', 'MLP', 'KAN')
+CNN_MIN_POINTS = 8        # the CNN halves its input three times
 
 
 class CNN(nn.Module):

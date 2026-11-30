@@ -133,15 +133,70 @@ def virtual_pairs(pulses, edges, before, after, time_step, max_delay = 1.0):
     return pairs, labels
 
 
+# Window rules: the crop and the virtual-pair delays measured on each detector's own training singles.
+NOISE_SIGMAS = 3          # a pulse "leaves the noise" where its edge reaches this many baseline sd
+BASELINE_SAMPLES = 4      # crop start: the median pulse keeps this many baseline samples before that point
+CROP_END_LEVEL = 0.30     # crop end: the median undelayed crop ends nearest this fraction of the maximum
+FLOOR_SAMPLES = 2.5       # max delay: the most-delayed copy keeps this many samples of edge above the noise point
+
+
+def baseline_noise(pulses, time_step, threshold = 0.1):
+    """
+    Baseline noise of max-normalised pulses (N, M): the median over pulses of the standard deviation
+    of the pre-trigger, as a fraction of the maximum. The pre-trigger is the first 40 ns, ending at
+    least 8 ns before the median threshold crossing so that no rising edge enters it.
+    """
+    x = np.asarray(pulses, dtype = np.float64)
+    cross = threshold_crossing(x, threshold)
+    end = min(int(round(40 / time_step)), int(np.nanmedian(cross)) - int(round(8 / time_step)))
+    if end < 10:
+        raise ValueError(f'Only {max(end, 0)} pre-trigger samples before the rising edges (need >= 10, ending 8 ns '
+                         'before the edge): record more baseline, or set before_ns, after_ns and max_delay_ns.')
+    return float(np.median(x[:, :end].std(axis = 1)))
+
+
+def window_from_singles(pulses, time_step, threshold = 0.1, n_max = 20000):
+    """
+    Crop and virtual-pair delays for one detector, from its max-normalised training pulses (N, M):
+
+    - the pulse leaves the noise at NOISE_SIGMAS baseline sd (baseline_noise);
+    - before: the median pulse keeps BASELINE_SAMPLES baseline samples before that point;
+    - after: the median undelayed crop ends nearest CROP_END_LEVEL of the maximum;
+    - max delay: the longest whole-sample delay that leaves the most-delayed copy FLOOR_SAMPLES
+      samples of edge above the noise point (a copy showing only baseline cannot be timed).
+
+    The crop stays aligned on the `threshold` crossing (anchor rule). Returns a dict with before,
+    after (samples), max_delay_ns, and what they were measured from (noise_sd, noise_level,
+    end_level: how far up the edge the undelayed crop ends).
+    """
+    x = np.asarray(pulses[:n_max], dtype = np.float64)
+    cross = threshold_crossing(x, threshold)
+    x, cross = x[np.isfinite(cross)], cross[np.isfinite(cross)]
+    sd = baseline_noise(x, time_step, threshold)
+    noise_level = NOISE_SIGMAS * sd
+    if noise_level >= threshold:
+        raise ValueError(f'The baseline noise ({100 * sd:.2f} % of the maximum) is too high for a crop aligned at '
+                         f'{100 * threshold:g} %: raise `threshold`, or set before_ns, after_ns and max_delay_ns.')
+    noise_point = threshold_crossing(x, noise_level) - cross               # samples, relative to the crossing
+    edge_sample = np.floor(cross) - cross
+    before = int(round(float(np.nanmedian(edge_sample - noise_point)))) + BASELINE_SAMPLES
+
+    levels = np.linspace(0.005, 0.8, 160)                                   # the median edge, level -> time
+    times = np.maximum.accumulate(np.array([np.nanmedian(threshold_crossing(x, f) - cross) for f in levels]))
+    frac = float(np.median(cross - np.floor(cross)))
+    end = {a: a - 1 - frac for a in range(2, 64)}                           # crop end (samples after the crossing)
+    level_at = lambda s: float(np.interp(s, times, levels))
+    after = min(end, key = lambda a: abs(level_at(end[a]) - CROP_END_LEVEL))
+    delay_samples = max(1, int(np.floor(end[after] - float(np.nanmedian(noise_point)) - FLOOR_SAMPLES)))
+    return dict(before = before, after = after, max_delay_ns = round(delay_samples * time_step, 9),
+                noise_sd = sd, noise_level = noise_level, end_level = level_at(end[after]))
+
+
 def edge_level_seen(pulses, time_step, after, max_delay, threshold = 0.1, n_max = 20000, seed = 0):
     """
-    How far up the rising edge the network sees: the median pulse amplitude (fraction of the
-    maximum) reached at the mean time left visible after the threshold crossing, over virtual-pair
-    members (whole-sample delays).
-
-    The window and delay worked best where this is about 0.15-0.18 (a window ending ~1.0-1.2 ns
-    after the 10 % crossing, delays up to ~1 ns, for LaBr3 + PMT pulses at 0.133, 0.2 and 0.4 ns
-    sampling). Use it to choose `after` / `max_delay` for pulses of another shape.
+    How far up the rising edge the network sees on average: the median pulse amplitude (fraction of
+    the maximum) reached at the mean time left visible after the threshold crossing, over
+    virtual-pair members (whole-sample delays). A diagnostic printed at training start.
     pulses: max-normalised full waveforms (N, M).
     """
     x = np.asarray(pulses[:n_max], dtype = np.float64)

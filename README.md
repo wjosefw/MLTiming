@@ -78,7 +78,13 @@ For a coincidence, the command prints the CTR (FWHM of a Gaussian fit to the TOF
 
 Training settings live in [configs/default.yaml](configs/default.yaml): copy it, edit it and pass it with `--config my.yaml`. `--model-type`, `--epochs`, `--seed` and `--time-step` override it on the command line.
 
-The crop and the virtual-pair delays set how much of the rising edge the network sees, and timing works best when it sees only its first part. They are given in ns (`before_ns`, `after_ns`, `max_delay_ns`), so they carry over to another sampling rate. At start-up, training prints how far up the edge the network sees; the best results were at about 15–18 % of the maximum (LaBr<sub>3</sub> + PMT pulses at 0.133, 0.2 and 0.4 ns sampling). For pulses of another shape, adjust `after_ns` and `max_delay_ns` until the printed level falls in that range.
+The crop and the virtual-pair delays set how much of the rising edge the network sees, and timing works best when it sees only its first part. By default they are measured on each detector's own training pulses, from its baseline noise and its rising edge:
+
+- **Start of the crop:** a typical pulse keeps 4 samples of baseline before it leaves the noise (the point where its edge reaches 3 baseline standard deviations).
+- **End of the crop:** a typical pulse, undelayed, is cut where its edge reaches about 30 % of the maximum.
+- **Delays:** as long as possible while even the most-delayed copy still shows at least 2–3 samples of edge above the noise; a copy showing only baseline cannot be timed.
+
+The crop stays aligned on the 10 % crossing (`threshold`). Training prints the measured window. On the paper's LaBr<sub>3</sub> + PMT data at 0.2 ns it is 8 samples before and 5 after the crossing with delays up to 1 ns, the published setting; a slower, noisier detector gets a different window (6 before, 8 after, 1.2 ns on one we tested). Set `before_ns`, `after_ns` and `max_delay_ns` in the config to fix them instead.
 
 ### Python
 

@@ -1,8 +1,9 @@
 import numpy as np
 import pytest
 
-from mltiming.preprocessing import (apply_normalization, crop_pulses, edge_level_seen, moments, normalize,
-                                    normalize_by_max, threshold_crossing, virtual_pairs)
+from mltiming.preprocessing import (apply_normalization, baseline_noise, crop_pulses, edge_level_seen, moments,
+                                    normalize, normalize_by_max, threshold_crossing, virtual_pairs,
+                                    window_from_singles)
 
 
 def ramp(m = 40, start = 10, length = 10):
@@ -58,6 +59,32 @@ def test_virtual_pairs_are_delayed_copies(pulses):
 def test_edge_level_seen_is_a_fraction_of_the_maximum(pulses):
     level = edge_level_seen(pulses, time_step = 0.2, after = 5, max_delay = 1.0)
     assert 0.1 < level < 1
+
+
+def test_window_from_singles_follows_the_rules():
+    from conftest import make_pulses
+    from mltiming.preprocessing import BASELINE_SAMPLES, CROP_END_LEVEL, FLOOR_SAMPLES, threshold_crossing
+    x = make_pulses(2000, rise = 2.0, onset = 3, noise = 0.003)
+    noisy = make_pulses(2000, rise = 2.0, onset = 3, noise = 0.01)
+    assert baseline_noise(noisy, 0.2) / baseline_noise(x, 0.2) == pytest.approx(10 / 3, rel = 0.05)
+    w = window_from_singles(x, 0.2)
+    assert abs(w['end_level'] - CROP_END_LEVEL) < 0.1
+    # The median pulse keeps ~BASELINE_SAMPLES samples between the crop start and its noise point
+    cross = threshold_crossing(x, 0.1)
+    start = np.floor(cross) - w['before']
+    kept = np.median(threshold_crossing(x, w['noise_level']) - start)
+    assert abs(kept - BASELINE_SAMPLES) <= 1
+    # The most-delayed copy still shows >= FLOOR_SAMPLES samples above the noise point
+    end = np.floor(cross) + w['after'] - 1
+    assert np.median(end - w['max_delay_ns'] / 0.2 - threshold_crossing(x, w['noise_level'])) >= FLOOR_SAMPLES
+    # Noisier pulses: the noise point moves up the edge, so fewer samples before the crossing
+    assert window_from_singles(noisy, 0.2)['before'] < w['before']
+
+
+def test_window_from_singles_refuses_noise_above_the_alignment():
+    from conftest import make_pulses
+    with pytest.raises(ValueError, match = 'too high'):
+        window_from_singles(make_pulses(500, noise = 0.05), 0.2)
 
 
 def test_normalize_round_trip_and_channel_zero_stats():

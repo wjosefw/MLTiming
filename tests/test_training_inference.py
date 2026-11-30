@@ -26,7 +26,9 @@ def test_config_from_yaml(tmp_path):
     path.write_text('epochs: 7\ntime_step: 0.1\n')
     cfg = load_config(str(path), seed = 3, model_type = None)
     assert (cfg.epochs, cfg.seed, cfg.model_type) == (7, 3, 'CNN')
-    assert (cfg.before, cfg.after) == (16, 10)
+    assert (cfg.before, cfg.after, cfg.max_delay_ns) == (None, None, None)     # measured at training
+    path.write_text('time_step: 0.1\nbefore_ns: 1.6\nafter_ns: 1.0\n')
+    assert (load_config(str(path)).before, load_config(str(path)).after) == (16, 10)
     path.write_text('epoch: 7\n')
     with pytest.raises(ValueError, match = 'Unknown'):
         load_config(str(path))
@@ -66,3 +68,15 @@ def test_time_of_flight_with_shared_and_separate_checkpoints(tmp_path):
     np.testing.assert_allclose(tof, tof2)
     with pytest.raises(ValueError, match = 'numbers of events'):
         time_of_flight(loaded, a, b[:10])
+
+
+def test_window_is_measured_unless_set(tmp_path):
+    train, val = make_pulses(200, seed = 1), make_pulses(50, seed = 2)
+    kw = dict(output_dir = str(tmp_path), figures_dir = str(tmp_path), device = torch.device('cpu'))
+    _, measured, _ = train_model(train, val, Config(epochs = 1), name = 'auto', **kw)
+    assert measured['window'] == 'measured' and measured['baseline_noise'] > 0
+    assert measured['before_samples'] >= 4 and measured['after_samples'] >= 2 and measured['max_delay_ns'] >= 0.2
+    _, fixed, _ = train_model(train, val, Config(epochs = 1, before_ns = 1.6, after_ns = 1.0, max_delay_ns = 1.0),
+                              name = 'fixed', **kw)
+    assert fixed['window'] == 'config'
+    assert (fixed['before_samples'], fixed['after_samples'], fixed['max_delay_ns']) == (8, 5, 1.0)

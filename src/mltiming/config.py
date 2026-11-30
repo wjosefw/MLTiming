@@ -10,12 +10,13 @@ class Config:
     # Data
     time_step: float = 0.2            # sampling step of your data (ns)
 
-    # Crop and virtual pairs, in ns: they carry over to another sampling rate in ns, not in samples.
-    # The network should see the rising edge up to ~15-18 % of the maximum; training prints the level for your data.
+    # Crop and virtual pairs. None (default): measured on each detector's training pulses
+    # (preprocessing.window_from_singles: the crop keeps ~4 baseline samples before the pulse leaves the noise
+    # and ends at ~30 % of the edge; the delay keeps every copy's edge above the noise). Set them to override.
     threshold: float = 0.1            # crop reference: crossing of this fraction of the maximum
-    before_ns: float = 1.6            # kept before the crossing (at least ~1.6 ns)
-    after_ns: float = 1.0             # kept after it (~1.0-1.2 ns)
-    max_delay_ns: float = 1.0         # max delay of each virtual-pair member, comparable to after_ns
+    before_ns: float = None           # kept before the crossing
+    after_ns: float = None            # kept after it
+    max_delay_ns: float = None        # max delay of each virtual-pair member
 
     # Model
     model_type: str = 'CNN'           # CNN, MLPWAVE (MLP on the crop), MLP (on moments) or KAN (on moments)
@@ -32,13 +33,13 @@ class Config:
 
     @property
     def before(self):
-        """Crop samples before the edge sample (8 at 0.2 ns)."""
-        return math.ceil(self.before_ns / self.time_step - 1e-9)
+        """Crop samples before the edge sample, if before_ns is set (None: measured at training)."""
+        return None if self.before_ns is None else math.ceil(self.before_ns / self.time_step - 1e-9)
 
     @property
     def after(self):
-        """Crop samples from the edge sample on (5 at 0.2 ns)."""
-        return math.ceil(self.after_ns / self.time_step - 1e-9)
+        """Crop samples from the edge sample on, if after_ns is set (None: measured at training)."""
+        return None if self.after_ns is None else math.ceil(self.after_ns / self.time_step - 1e-9)
 
 
 def load_config(path = None, **overrides):
