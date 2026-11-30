@@ -38,15 +38,6 @@ def normalize_by_max(pulses, fit_samples = 5):
     return (out[:, :, 0] if squeeze else out).astype(np.asarray(pulses).dtype)
 
 
-def simpson_integral(y, h):
-    """Integral of each row of y (N, M) by Simpson's rule, sample spacing h."""
-    n = y.shape[1]
-    integral = y[:, 0] + y[:, -1]
-    integral += 4 * np.sum(y[:, np.arange(1, n, 2)], axis = 1)
-    integral += 2 * np.sum(y[:, np.arange(2, n - 1, 2)], axis = 1)
-    return integral * h / 3
-
-
 def threshold_crossing(pulses, threshold, anchor = 0.5):
     """
     Where each pulse crosses `threshold` on its rising edge, in samples (fractional, linearly
@@ -190,28 +181,6 @@ def window_from_singles(pulses, time_step, threshold = 0.1, n_max = 20000):
     delay_samples = max(1, int(np.floor(end[after] - float(np.nanmedian(noise_point)) - FLOOR_SAMPLES)))
     return dict(before = before, after = after, max_delay_ns = round(delay_samples * time_step, 9),
                 noise_sd = sd, noise_level = noise_level, end_level = level_at(end[after]))
-
-
-def edge_level_seen(pulses, time_step, after, max_delay, threshold = 0.1, n_max = 20000, seed = 0):
-    """
-    How far up the rising edge the network sees on average: the median pulse amplitude (fraction of
-    the maximum) reached at the mean time left visible after the threshold crossing, over
-    virtual-pair members (whole-sample delays). A diagnostic printed at training start.
-    pulses: max-normalised full waveforms (N, M).
-    """
-    x = np.asarray(pulses[:n_max], dtype = np.float64)
-    cross = threshold_crossing(x, threshold)                  # in samples, as the crop (anchor rule)
-    x, cross = x[np.isfinite(cross)], cross[np.isfinite(cross)]
-    rows = np.arange(len(x))
-    frac = cross - np.floor(cross)                            # crossing past the edge sample
-    t = np.arange(0, 3, 0.01)                                 # ns after the crossing
-    pos = np.minimum(cross[:, None] + t[None] / time_step, x.shape[1] - 1.001)
-    k = np.floor(pos).astype(int)
-    edge = np.median(x[rows[:, None], k] * (1 - (pos - k)) + x[rows[:, None], k + 1] * (pos - k), 0)
-    rng = np.random.default_rng(seed)
-    shifts = np.rint(rng.uniform(0, max_delay, (20, len(frac))) / time_step)
-    visible = time_step * np.mean(np.clip(after - 1 - frac - shifts, 0, None))
-    return float(np.interp(visible, t, edge))
 
 
 def moments(pulses, order = 4):

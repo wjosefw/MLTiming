@@ -11,7 +11,7 @@ import torch
 from . import __version__
 from .config import Config
 from .models import CNN_MIN_POINTS, build_model, count_parameters
-from .preprocessing import (apply_normalization, crop_pulses, edge_level_seen, moments, normalize, virtual_pairs,
+from .preprocessing import (apply_normalization, crop_pulses, moments, normalize, virtual_pairs,
                             window_from_singles)
 
 
@@ -160,9 +160,6 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     window = None
     if None in (cfg.before_ns, cfg.after_ns, cfg.max_delay_ns):
         window = window_from_singles(train_pulses, cfg.time_step, cfg.threshold)
-        print(f"{name}: baseline noise {100 * window['noise_sd']:.2f} % of the maximum -> window "
-              f"{window['before']} + {window['after']} samples, delays up to {window['max_delay_ns']:g} ns "
-              f"(crop ends at {100 * window['end_level']:.0f} % of the edge)", flush = True)
     before = window['before'] if cfg.before_ns is None else cfg.before
     after = window['after'] if cfg.after_ns is None else cfg.after
     max_delay = window['max_delay_ns'] if cfg.max_delay_ns is None else cfg.max_delay_ns
@@ -177,10 +174,10 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     train, y_train = virtual_pairs(train_pulses, edge_train, before, after, cfg.time_step, max_delay)
     val, y_val = virtual_pairs(val_pulses, edge_val, before, after, cfg.time_step, max_delay)
 
-    level = edge_level_seen(train_pulses, cfg.time_step, after, max_delay, threshold = cfg.threshold)
+    source = 'from the config' if window is None else (f"measured: baseline noise {100 * window['noise_sd']:.2f} % of "
+                                                         f"the maximum, crop ends at {100 * window['end_level']:.0f} % of the edge")
     print(f'{name}: {len(train_pulses)} training and {len(val_pulses)} validation pulses. Window {before} + {after} '
-          f'samples, delays up to {max_delay:g} ns: on average the network sees the rising edge up to '
-          f'{100 * level:.1f} % of the maximum', flush = True)
+          f'samples, delays up to {max_delay:g} ns ({source})', flush = True)
 
     params = None
     if cfg.model_type in ('MLP', 'KAN'):

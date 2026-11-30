@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from mltiming.preprocessing import (apply_normalization, baseline_noise, crop_pulses, edge_level_seen, moments,
+from mltiming.preprocessing import (apply_normalization, baseline_noise, crop_pulses, moments,
                                     normalize, normalize_by_max, threshold_crossing, virtual_pairs,
                                     window_from_singles)
 
@@ -54,11 +54,6 @@ def test_virtual_pairs_are_delayed_copies(pulses):
     i = np.flatnonzero(labels > 0)[0]
     k = int(round(shifts[i]))
     np.testing.assert_array_equal(pairs[i, k:, 0], pairs[i, :-k, 1])
-
-
-def test_edge_level_seen_is_a_fraction_of_the_maximum(pulses):
-    level = edge_level_seen(pulses, time_step = 0.2, after = 5, max_delay = 1.0)
-    assert 0.1 < level < 1
 
 
 def test_window_from_singles_follows_the_rules():
