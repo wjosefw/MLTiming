@@ -6,7 +6,7 @@ time_step: 0.2            # sampling step of your data (ns)
 
 # Crop and virtual pairs. Left empty (null), they are measured on each detector's training pulses: the crop
 # keeps ~4 baseline samples before the pulse leaves the noise (3 baseline sd) and ends at ~30 % of the edge, and
-# the delay keeps every copy's edge above the noise. Training prints the result. Give values (ns) to override.
+# the delay keeps every copy's edge up to 5 % of the maximum. Training prints the result. Give values (ns) to override.
 threshold: 0.1            # crop reference: crossing of this fraction of the maximum
 before_ns: null           # kept before the crossing (8 samples on the paper's LaBr3 data at 0.2 ns)
 after_ns: null            # kept after it (5 samples there)

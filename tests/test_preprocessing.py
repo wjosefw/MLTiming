@@ -58,7 +58,7 @@ def test_virtual_pairs_are_delayed_copies(pulses):
 
 def test_window_from_singles_follows_the_rules():
     from conftest import make_pulses
-    from mltiming.preprocessing import BASELINE_SAMPLES, CROP_END_LEVEL, FLOOR_SAMPLES, threshold_crossing
+    from mltiming.preprocessing import BASELINE_SAMPLES, CROP_END_LEVEL, DELAY_LEVEL, threshold_crossing
     x = make_pulses(2000, rise = 2.0, onset = 3, noise = 0.003)
     noisy = make_pulses(2000, rise = 2.0, onset = 3, noise = 0.01)
     assert baseline_noise(noisy, 0.2) / baseline_noise(x, 0.2) == pytest.approx(10 / 3, rel = 0.05)
@@ -69,9 +69,13 @@ def test_window_from_singles_follows_the_rules():
     start = np.floor(cross) - w['before']
     kept = np.median(threshold_crossing(x, w['noise_level']) - start)
     assert abs(kept - BASELINE_SAMPLES) <= 1
-    # The most-delayed copy still shows >= FLOOR_SAMPLES samples above the noise point
+    # The most-delayed copy still shows the edge up to DELAY_LEVEL: its crop ends at the median DELAY_LEVEL crossing
     end = np.floor(cross) + w['after'] - 1
-    assert np.median(end - w['max_delay_ns'] / 0.2 - threshold_crossing(x, w['noise_level'])) >= FLOOR_SAMPLES
+    assert w['delay_level'] == DELAY_LEVEL
+    assert np.median(end - w['max_delay_ns'] / 0.2 - threshold_crossing(x, DELAY_LEVEL)) == pytest.approx(0, abs = 0.5)
+    # The delay follows the pulse, not the sample count: the same pulses decimated to 0.4 ns keep it within a sample
+    w2 = window_from_singles(x[:, ::2], 0.4)
+    assert abs(w2['max_delay_ns'] - w['max_delay_ns']) < 0.4
     # Noisier pulses: the noise point moves up the edge, so fewer samples before the crossing
     assert window_from_singles(noisy, 0.2)['before'] < w['before']
 

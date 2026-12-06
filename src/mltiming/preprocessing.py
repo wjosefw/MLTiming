@@ -128,7 +128,8 @@ def virtual_pairs(pulses, edges, before, after, time_step, max_delay = 1.0):
 NOISE_SIGMAS = 3          # a pulse "leaves the noise" where its edge reaches this many baseline sd
 BASELINE_SAMPLES = 4      # crop start: the median pulse keeps this many baseline samples before that point
 CROP_END_LEVEL = 0.30     # crop end: the median undelayed crop ends nearest this fraction of the maximum
-FLOOR_SAMPLES = 2.5       # max delay: the most-delayed copy keeps this many samples of edge above the noise point
+DELAY_LEVEL = 0.05        # max delay: the most-delayed copy still shows the edge up to this fraction of the maximum
+                          # (the timing level), or up to the noise point if that is higher
 
 
 def baseline_noise(pulses, time_step, threshold = 0.1):
@@ -153,12 +154,15 @@ def window_from_singles(pulses, time_step, threshold = 0.1, n_max = 20000):
     - the pulse leaves the noise at NOISE_SIGMAS baseline sd (baseline_noise);
     - before: the median pulse keeps BASELINE_SAMPLES baseline samples before that point;
     - after: the median undelayed crop ends nearest CROP_END_LEVEL of the maximum;
-    - max delay: the longest whole-sample delay that leaves the most-delayed copy FLOOR_SAMPLES
-      samples of edge above the noise point (a copy showing only baseline cannot be timed).
+    - max delay: the median time from the DELAY_LEVEL crossing (or the noise point, if higher) to the
+      crop end, so the most-delayed copy still shows the edge up to the timing level. Measured on the
+      edge in ns, not in samples, so it follows the pulse at any sampling step; at least one sample.
+      Each pair member's delay is drawn up to it and rounded to whole samples (virtual_pairs).
 
     The crop stays aligned on the `threshold` crossing (anchor rule). Returns a dict with before,
     after (samples), max_delay_ns, and what they were measured from (noise_sd, noise_level,
-    end_level: how far up the edge the undelayed crop ends).
+    end_level: how far up the edge the undelayed crop ends, delay_level: the level the most-delayed
+    copy still reaches).
     """
     x = np.asarray(pulses[:n_max], dtype = np.float64)
     cross = threshold_crossing(x, threshold)
@@ -178,9 +182,11 @@ def window_from_singles(pulses, time_step, threshold = 0.1, n_max = 20000):
     end = {a: a - 1 - frac for a in range(2, 64)}                           # crop end (samples after the crossing)
     level_at = lambda s: float(np.interp(s, times, levels))
     after = min(end, key = lambda a: abs(level_at(end[a]) - CROP_END_LEVEL))
-    delay_samples = max(1, int(np.floor(end[after] - float(np.nanmedian(noise_point)) - FLOOR_SAMPLES)))
+    delay_level = max(DELAY_LEVEL, noise_level)
+    level_point = float(np.nanmedian(threshold_crossing(x, delay_level) - cross))   # samples, relative to the crossing
+    delay_samples = max(1.0, end[after] - level_point)
     return dict(before = before, after = after, max_delay_ns = round(delay_samples * time_step, 9),
-                noise_sd = sd, noise_level = noise_level, end_level = level_at(end[after]))
+                noise_sd = sd, noise_level = noise_level, end_level = level_at(end[after]), delay_level = delay_level)
 
 
 def moments(pulses, order = 4):
