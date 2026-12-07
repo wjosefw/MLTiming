@@ -114,11 +114,11 @@ offset, fit = coincidence_resolution(tof)
 print(f'CTR {1000 * fit.fwhm:.1f} ps')
 ```
 
-The [quickstart notebook](notebooks/quickstart.ipynb) goes through the same steps on the sample data, with plots of the crop and the virtual pairs.
+The [quickstart notebook](notebooks/quickstart.ipynb) goes through the same steps on the sample data, with plots of the crop and the virtual pairs, and compares MLTiming with leading-edge (LED) and constant-fraction (CFD) discrimination on the same test events.
 
 ## One model per detector, or one shared model
 
-Since training uses singles only, one model can also learn from the pulses of several detectors pooled (`--shared`), and then times all of them. On the sample data (CNN, 500 epochs, seed 42, as in the [quickstart](notebooks/quickstart.ipynb)):
+Since training uses singles only, one model can also learn from the pulses of several detectors pooled (`--shared`), and then times all of them. On the sample data (CNN, 500 epochs, seed 42, as in the [quickstart](notebooks/quickstart.ipynb); run before the 5 % delay rule, with delays up to 1.0 ns, where the rule now measures 1.03 ns):
 
 | Models | CTR (ps) | Training time |
 |---|---|---|
@@ -152,11 +152,11 @@ mltiming infer --checkpoint Trained_Models/CNN_ch0 Trained_Models/CNN_ch1 --data
 |---|---|
 | [src/mltiming/](src/mltiming/) | the package: `preprocessing` (normalisation, crop, virtual and real pairs), `models`, `training`, `inference`, `analysis` (Gaussian fits, CTR), `traditional` (LED, CFD), `data` (loading, detectors), `config`, `cli` |
 | [configs/](configs/) | default training settings |
-| [notebooks/](notebooks/) | `quickstart`; `data_processing` and `traditional_methods`, which reproduce the paper's data preparation and LED / CFD reference on the lab's full dataset (not distributed) |
+| [notebooks/](notebooks/) | `quickstart`: training, timing and the LED / CFD comparison on the sample data |
 | [tests/](tests/) | `pytest`, on synthetic pulses |
 | [docs/](docs/) | figures |
 
-The code exactly as published with the paper, and the earlier approaches it compared (mean-pulse alignment, fixed-window and threshold methods), are in the git tag [`paper-2026`](https://github.com/wjosefw/MLTiming/tree/paper-2026).
+The code exactly as published with the paper, including the notebooks that prepared the lab's full dataset (not distributed) and computed its LED / CFD reference, and the earlier approaches it compared (mean-pulse alignment, fixed-window and threshold methods), are in the git tag [`paper-2026`](https://github.com/wjosefw/MLTiming/tree/paper-2026).
 
 ## Tests
 
