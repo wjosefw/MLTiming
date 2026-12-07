@@ -80,3 +80,27 @@ def check_pairs(pairs):
     from .pairs import pair_type
     pair_type(pairs)
     return pairs
+
+
+# The dataset file of `mltiming prepare / reference / run`: what the data are (prepare.py), and what to train on them
+DATASET_KEYS = ('data', 'out', 'time_step', 'detectors', 'polarity', 'baseline', 'integration_window', 'gate',
+                'gate_fwhm', 'photopeak_search', 'n_events', 'n_train', 'n_val', 'n_test', 'threshold')
+RUN_KEYS = ('models', 'pairs', 'train')
+
+
+def read_dataset_file(path):
+    """The dataset YAML file as a dict, its paths (data, out) relative to the file made absolute, and `yaml`
+    its own path. ValueError on keys that are neither DATASET_KEYS nor RUN_KEYS."""
+    import os
+    with open(path) as f:
+        cfg = yaml.safe_load(f) or {}
+    unknown = sorted(set(cfg) - set(DATASET_KEYS) - set(RUN_KEYS))
+    if unknown:
+        raise ValueError(f"{path}: unknown key(s) {', '.join(unknown)}. Known: {', '.join(DATASET_KEYS + RUN_KEYS)}.")
+    here = os.path.dirname(os.path.abspath(path))
+    for k in ('data', 'out'):
+        if cfg.get(k):
+            cfg[k] = os.path.join(here, os.path.expanduser(cfg[k]))
+    cfg['yaml'] = os.path.abspath(path)
+    return cfg
+

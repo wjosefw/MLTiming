@@ -39,6 +39,33 @@ mltiming infer --checkpoint Trained_Models/CNN_ch0 Trained_Models/CNN_ch1 --data
 
 On a CPU training takes about 15 s per detector, and `infer` prints a CTR close to 333 ps (about 338 ps, as the best leading-edge threshold on the same events). Synthetic pulses all have the same shape, so the networks have little to learn beyond the leading edge; real detectors are where they gain (see the paper).
 
+## Your own data: one dataset file
+
+From raw digitised waveforms to the CTR table with one command and one YAML file:
+
+```bash
+mltiming run dataset.yaml
+```
+
+```yaml
+data: run.npy                 # raw events (N, M, C): events x samples x channels, .npy or .npz (key 'data')
+out: prepared                 # where everything goes
+time_step: 0.2                # ns
+detectors: {A: 0, B: 1}       # name: channel; real pairs {A: [0, 1], B: [2, 3]} (timed channel, copy); default every channel
+models: [CNN]                 # one or more of CNN, MLPWAVE, MLP, KAN (default CNN); [] = LED / CFD reference only
+pairs: [virtual]              # one or more of virtual, real (default virtual)
+train: {epochs: 500}          # any other training setting (configs/default.yaml)
+```
+
+It runs four steps, each skipped when its output was made from the same settings (adding a model to the list trains only that one):
+
+1. **`mltiming prepare dataset.yaml`**: polarity (measured unless given), baseline, energy (the pulse area around its maximum) and a gate on the 511 keV photopeak per detector (fitted, ±FWHM/2 by default, or given), then the splits: test coincidences (every detector in its gate) and each detector's training and validation singles (in its gate, not in the test set), max-normalised, as `.npz` files that record the time step. `energy.png` shows the spectra and gates. Other settings (polarity, baseline window, integration window, gates, split sizes) are in `mltiming/prepare.py`'s docstring.
+2. **`mltiming reference dataset.yaml`**: the classical CTRs to beat on the same coincidences: an LED level and a CFD (fraction, delay), each chosen on the even-numbered coincidences and reported on the odd ones (choosing the best of many settings on the events it is reported on flatters it by a few ps).
+3. **training**: one model per detector for every entry of `models` × `pairs`, on that detector's singles.
+4. **timing**: `out/results.md`, the CTR of LED, CFD and every model on the held-out half of the coincidences and on all of them.
+
+The time step and the crop threshold are given once, in the dataset file. `python -c "import mltiming.prepare as p; help(p)"` lists every dataset key.
+
 ## Data
 
 Pulses are NumPy arrays (`.npy`, or `.npz` with the array under the key `data`):
@@ -165,7 +192,7 @@ mltiming infer --time-step 0.2 --checkpoint Trained_Models/CNN_ch0 Trained_Model
 
 | Path | Contents |
 |---|---|
-| [src/mltiming/](src/mltiming/) | the package: `preprocessing` (normalisation, crop, virtual and real pairs), `pairs` (the pair generators), `models`, `training`, `inference`, `analysis` (Gaussian fits, CTR), `traditional` (LED, CFD), `data` (loading, detectors), `config`, `cli`, `synthetic` (example pulses) |
+| [src/mltiming/](src/mltiming/) | the package: `preprocessing` (normalisation, crop, virtual and real pairs), `pairs` (the pair generators), `models`, `training`, `inference`, `analysis` (Gaussian fits, CTR), `traditional` (LED, CFD), `data` (loading, detectors), `config` (training settings, the dataset file), `prepare` (raw waveforms to singles and coincidences), `reference` (LED / CFD), `pipeline` (`mltiming run`), `cli`, `synthetic` (example pulses) |
 | [configs/](configs/) | default training settings |
 | [notebooks/](notebooks/) | `quickstart`: training, timing and the LED / CFD comparison on the sample data |
 | [tests/](tests/) | `pytest`, on synthetic pulses |

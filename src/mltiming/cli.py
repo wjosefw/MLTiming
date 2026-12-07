@@ -1,4 +1,4 @@
-"""Command line: `mltiming train` and `mltiming infer` (also `python -m mltiming ...`)."""
+"""Command line: `mltiming run / prepare / reference / train / infer` (also `python -m mltiming ...`)."""
 import argparse
 import os
 import sys
@@ -200,9 +200,48 @@ def infer(args):
     print('Saved', args.output, 'and', figure)
 
 
+def prepare(args):
+    from .prepare import run_prepare
+    run_prepare(args.dataset)
+
+
+def reference(args):
+    from .reference import run_reference
+    run_reference(args.dataset)
+
+
+def run(args):
+    from .pipeline import run as run_pipeline
+    run_pipeline(args.dataset)
+
+
+DATASET_HELP = 'the dataset YAML file (keys: python -c "import mltiming.prepare as p; help(p)")'
+
+
 def main(argv = None):
+    from . import __version__
     parser = argparse.ArgumentParser(prog = 'mltiming', description = 'Train timing networks on singles and time pulses.')
+    parser.add_argument('--version', action = 'version', version = f'mltiming {__version__}')
     sub = parser.add_subparsers(dest = 'command', required = True)
+
+    p = sub.add_parser('run', help = 'one dataset YAML to the CTR table: prepare, LED / CFD reference, train, time',
+                       description = 'Prepare the dataset, compute its LED / CFD reference, train the models it lists '
+                                     '(models, pairs, train) and write the CTR table (out/results.md). Steps whose '
+                                     'settings did not change are skipped.')
+    p.add_argument('dataset', help = DATASET_HELP)
+    p.set_defaults(func = run)
+
+    p = sub.add_parser('prepare', help = 'raw (N, M, C) waveforms -> training singles and test coincidences',
+                       description = 'Polarity, energy, photopeak gate and splits of a dataset described by one YAML '
+                                     'file; writes .npz files that record their time step.')
+    p.add_argument('dataset', help = DATASET_HELP)
+    p.set_defaults(func = prepare)
+
+    p = sub.add_parser('reference', help = 'LED and CFD reference CTRs of a prepared dataset',
+                       description = 'LED level and CFD (fraction, delay) chosen on half the test coincidences, '
+                                     'CTR reported on the other half and on all.')
+    p.add_argument('dataset', help = DATASET_HELP)
+    p.set_defaults(func = reference)
 
     p = sub.add_parser('train', help = 'train one model per detector, or one shared model',
                        epilog = TRAIN_EXAMPLES, formatter_class = argparse.RawDescriptionHelpFormatter)

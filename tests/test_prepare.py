@@ -1,0 +1,130 @@
+"""mltiming.prepare on synthetic coincidence data."""
+import json
+
+import numpy as np
+import pytest
+
+from mltiming import prepare as P
+
+M, ONSET = 300, 80
+TRAPZ = getattr(np, "trapezoid", None) or np.trapz
+
+
+def pulses(amp, rng, delay=0):
+    """Pulses of amplitude amp (n,), rise ~1 ns and decay ~10 ns at 0.2 ns, onset jittered, plus noise."""
+    t = np.arange(M)[None] - (ONSET + delay + rng.uniform(0, 1, len(amp)))[:, None]
+    shape = np.where(t > 0, (1 - np.exp(-t / 5)) * np.exp(-t / 50), 0)
+    return (amp[:, None] * shape / 0.82 + rng.normal(0, 0.002, (len(amp), M))).astype(np.float32)
+
+
+def spectrum(n, rng):
+    """Photopeak at 1 (2 % sigma) for 60 % of the events, a flat continuum 0.1 - 0.7 for the rest."""
+    peak = rng.random(n) < 0.6
+    return np.where(peak, rng.normal(1.0, 0.02, n), rng.uniform(0.1, 0.7, n))
+
+
+@pytest.fixture
+def coincidences(tmp_path):
+    """(N, M, 2) events, channel 1 negative-going."""
+    rng = np.random.default_rng(0)
+    n = 6000
+    x = np.stack([pulses(spectrum(n, rng), rng), -pulses(spectrum(n, rng), rng)], -1)
+    path = tmp_path / 'run.npy'
+    np.save(path, x)
+    return path, x
+
+
+def write_yaml(tmp_path, **keys):
+    path = tmp_path / 'dataset.yaml'
+    path.write_text('\n'.join(f'{k}: {json.dumps(v)}' for k, v in keys.items()) + '\n')
+    return str(path)
+
+
+def test_energy_is_the_trapezoid_over_the_window():
+    rng = np.random.default_rng(1)
+    x = pulses(np.array([1.0, 0.5]), rng)[:, :, None]
+    e = P.energies(x, [1], [(10, 40)])[:, 0]
+    for k in range(2):
+        p = int(np.argmax(x[k, :, 0]))
+        assert e[k] == pytest.approx(TRAPZ(x[k, p - 10:p + 41, 0].astype(np.float64)), rel=1e-6)
+
+
+def test_measured_gate_is_on_the_photopeak():
+    rng = np.random.default_rng(2)
+    amp = spectrum(20000, rng)
+    e = P.energies(pulses(amp, rng)[:, :, None], [1], [(150, 500)])[:, 0]
+    ratio = np.median(e[np.abs(amp - 1) < 0.005])                    # area of a unit pulse
+    gate, peak = P.measured_gate(e)
+    assert peak['mean'] == pytest.approx(ratio, rel=0.005)
+    assert peak['sigma'] / peak['mean'] == pytest.approx(0.02, rel=0.15)
+    assert gate[1] - gate[0] == pytest.approx(2.35482 * peak['sigma'], rel=1e-9)
+
+
+def test_prepare_two_detectors(coincidences, tmp_path):
+    path, x = coincidences
+    cfg, ev = P.load_dataset(write_yaml(tmp_path, data=str(path), out=str(tmp_path / 'out'), time_step=0.2,
+                                       n_train=1000, n_val=200))
+    info = P.prepare(cfg, ev, figure=False)
+    assert info['polarity'] == [1, -1] and info['polarity_source'] == 'measured'
+    out = tmp_path / 'out'
+    test, tr, va = np.load(out / 'test.npz')['data'], np.load(out / 'ch0_train.npz')['data'], np.load(out / 'ch0_val.npz')['data']
+    assert test.shape[1:] == (M, 2) and tr.shape == (1000, M) and va.shape == (200, M)
+    assert info['test']['n'] == len(test) and 0.17 < len(test) / len(x) < 0.25     # (0.6 x 0.76)^2 in both gates
+    assert np.allclose(np.median(test.max(1)), 1, atol=0.05) and (test[:, :, 1].max(1) > 0.5).all()   # positive
+    seen = {r.tobytes() for r in test[:, :, 0]}                                     # singles never in the test set
+    assert not any(r.tobytes() in seen for r in np.concatenate([tr, va]))
+    assert set(json.load(open(out / 'info.json'))) >= {'gate', 'photopeak', 'test', 'ch0', 'ch1'}
+
+
+def test_real_pairs_layout(tmp_path):
+    rng = np.random.default_rng(3)
+    n = 5000
+    a, b = spectrum(n, rng), spectrum(n, rng)
+    s = rng.integers(0, 10**6)
+    x = np.stack([pulses(a, np.random.default_rng(s)), pulses(a, np.random.default_rng(s), delay=5),
+                  pulses(b, rng), pulses(b, rng, delay=5)], -1)
+    np.save(tmp_path / 'run.npy', x)
+    cfg, ev = P.load_dataset(write_yaml(tmp_path, data='run.npy', out='out', time_step=0.2,
+                                       detectors={'A': [0, 1], 'B': [2, 3]}, n_train=500, n_val=100))
+    info = P.prepare(cfg, ev, figure=False)
+    assert np.load(tmp_path / 'out' / 'A_train.npz')['data'].shape == (500, M, 2)
+    assert np.load(tmp_path / 'out' / 'test.npz')['data'].shape[1:] == (M, 4) and info['test']['channels'] == [0, 1, 2, 3]
+
+
+def test_only_numpy_events(coincidences, tmp_path):
+    _, x = coincidences
+    np.ascontiguousarray(x, np.float32).tofile(tmp_path / 'events.dat')
+    with pytest.raises(ValueError, match='NumPy'):
+        P.load_dataset(write_yaml(tmp_path, data='events.dat', out='out', time_step=0.2))
+    np.savez(tmp_path / 'events.npz', data=x)
+    cfg, ev = P.load_dataset(write_yaml(tmp_path, data='events.npz', out='out', time_step=0.2))
+    assert ev.shape == x.shape and cfg['detectors'] == {'ch0': 0, 'ch1': 1}
+
+
+def test_config_errors(coincidences, tmp_path):
+    path, _ = coincidences
+    with pytest.raises(ValueError, match='time_step'):
+        P.load_dataset(write_yaml(tmp_path, data=str(path), out='out'))
+    with pytest.raises(ValueError, match='unknown key'):
+        P.load_dataset(write_yaml(tmp_path, data=str(path), out='out', time_step=0.2, gates={}))
+    with pytest.raises(ValueError, match='channel 5'):
+        P.load_dataset(write_yaml(tmp_path, data=str(path), out='out', time_step=0.2, detectors={'a': 5}))
+
+
+def test_splits_use_every_event_outside_the_test_set(coincidences, tmp_path):
+    """Coincidences beyond n_test are training singles too; too few singles are split in the asked ratio."""
+    path, x = coincidences
+    cfg, ev = P.load_dataset(write_yaml(tmp_path, data=str(path), out=str(tmp_path / 'out'), time_step=0.2,
+                                       n_test=200, n_train=3000, n_val=1000))
+    info = P.prepare(cfg, ev, figure=False)
+    tr, va = np.load(tmp_path / 'out' / 'ch0_train.npz')['data'], np.load(tmp_path / 'out' / 'ch0_val.npz')['data']
+    seen = {r.tobytes() for r in np.load(tmp_path / 'out' / 'test.npz')['data'][:, :, 0]}
+    assert not any(r.tobytes() in seen for r in np.concatenate([tr, va]))
+    n = info['in_gate']['ch0'] - 200                              # singles available: the gate minus the test set
+    assert len(tr) + len(va) == min(n, 4000) and len(va) > 0
+    assert len(tr) + len(va) > info['in_gate']['ch0'] - info['coincidences']   # some coincidences are singles
+    cfg, ev = P.load_dataset(write_yaml(tmp_path, data=str(path), out=str(tmp_path / 'out'), time_step=0.2,
+                                       n_train=3000, n_val=0))
+    with pytest.raises(ValueError, match='too few'):
+        P.prepare(cfg, ev, figure=False)
+
