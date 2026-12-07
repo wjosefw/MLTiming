@@ -11,7 +11,7 @@ import numpy as np
 import torch
 
 from . import __version__
-from .config import Config, check_pairs
+from .config import Config, check_pairs, require_time_step
 from .models import CNN_MIN_POINTS, build_model, count_parameters
 from .preprocessing import (COPY_DELAY_LEVELS, apply_normalization, copy_delay, crop_pulses, moments, normalize,
                             real_pairs, virtual_pairs, window_from_singles)
@@ -154,8 +154,8 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
 
     train_pulses, val_pulses: max-normalised pulses of one detector, or of several detectors concatenated (a
     model shared by them; virtual pairs only). Virtual pairs (config.pairs = 'virtual'): (N, M). Real pairs
-    ('real'): (N, M, 2), the timed channel and its copy, row i the same event. config: a Config (defaults if
-    None). detectors: labels of the detectors the pulses come from, stored in the metadata. log_every: epochs
+    ('real'): (N, M, 2), the timed channel and its copy, row i the same event. config: a Config (time_step
+    required). detectors: labels of the detectors the pulses come from, stored in the metadata. log_every: epochs
     between progress lines.
     The crop and the delays come from the config, or, where it leaves them unset (the default), from
     preprocessing.window_from_singles on the timed channel of train_pulses (for a shared model: on all its
@@ -167,6 +167,7 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     Returns (model, metadata, history), history as train_loop's.
     """
     cfg = config or Config()
+    require_time_step(cfg)
     real = check_pairs(cfg.pairs) == 'real'
     for split, x in (('training', train_pulses), ('validation', val_pulses)):
         if real and (np.ndim(x) != 3 or np.shape(x)[2] != 2):

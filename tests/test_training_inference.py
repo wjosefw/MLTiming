@@ -29,6 +29,10 @@ def test_config_from_yaml(tmp_path):
     assert (cfg.before, cfg.after, cfg.max_delay_ns) == (None, None, None)     # measured at training
     path.write_text('time_step: 0.1\nbefore_ns: 1.6\nafter_ns: 1.0\n')
     assert (load_config(str(path)).before, load_config(str(path)).after) == (16, 10)
+    with pytest.raises(ValueError, match = 'time_step'):
+        Config(before_ns = 1.6).before
+    with pytest.raises(ValueError, match = 'time_step'):
+        train_model(make_pulses(20), make_pulses(20), Config(epochs = 1))
     path.write_text('epoch: 7\n')
     with pytest.raises(ValueError, match = 'Unknown'):
         load_config(str(path))
@@ -37,7 +41,7 @@ def test_config_from_yaml(tmp_path):
 @pytest.mark.parametrize('model_type', ['CNN', 'MLPWAVE', 'MLP'])
 def test_train_save_and_predict(tmp_path, model_type):
     train, val, test = make_pulses(300, seed = 1), make_pulses(100, seed = 2), make_pulses(50, seed = 3)
-    cfg = Config(epochs = 2, model_type = model_type)
+    cfg = Config(time_step = 0.2, epochs = 2, model_type = model_type)
     model, metadata, history = train_model(train, val, cfg, name = 'm', output_dir = str(tmp_path),
                                            figures_dir = str(tmp_path / 'fig'), device = torch.device('cpu'))
     assert (tmp_path / 'm.pt').exists() and json.load(open(tmp_path / 'm.json'))['model_type'] == model_type
@@ -50,7 +54,7 @@ def test_train_save_and_predict(tmp_path, model_type):
 
 
 def test_checkpoint_without_extension_still_loads(tmp_path):
-    train_model(make_pulses(200), make_pulses(50, seed = 1), Config(epochs = 1), name = 'm',
+    train_model(make_pulses(200), make_pulses(50, seed = 1), Config(time_step = 0.2, epochs = 1), name = 'm',
                 output_dir = str(tmp_path), figures_dir = str(tmp_path), device = torch.device('cpu'))
     (tmp_path / 'm.pt').rename(tmp_path / 'm')          # the format saved before MLTiming 0.1
     model, metadata = load_checkpoint(str(tmp_path / 'm'))
@@ -59,7 +63,7 @@ def test_checkpoint_without_extension_still_loads(tmp_path):
 
 def test_time_of_flight_with_shared_and_separate_checkpoints(tmp_path):
     a, b = make_pulses(200, seed = 1), make_pulses(200, decay = 12.0, seed = 2)
-    train_model(a, make_pulses(50, seed = 3), Config(epochs = 1), name = 'a', output_dir = str(tmp_path),
+    train_model(a, make_pulses(50, seed = 3), Config(time_step = 0.2, epochs = 1), name = 'a', output_dir = str(tmp_path),
                 figures_dir = str(tmp_path), device = torch.device('cpu'))
     loaded = load_checkpoint(str(tmp_path / 'a'))
     t0, t1, tof = time_of_flight(loaded, a, b)
@@ -73,10 +77,10 @@ def test_time_of_flight_with_shared_and_separate_checkpoints(tmp_path):
 def test_window_is_measured_unless_set(tmp_path):
     train, val = make_pulses(200, seed = 1), make_pulses(50, seed = 2)
     kw = dict(output_dir = str(tmp_path), figures_dir = str(tmp_path), device = torch.device('cpu'))
-    _, measured, _ = train_model(train, val, Config(epochs = 1), name = 'auto', **kw)
+    _, measured, _ = train_model(train, val, Config(time_step = 0.2, epochs = 1), name = 'auto', **kw)
     assert measured['window'] == 'measured' and measured['baseline_noise'] > 0
     assert measured['before_samples'] >= 4 and measured['after_samples'] >= 2 and measured['max_delay_ns'] >= 0.2
-    _, fixed, _ = train_model(train, val, Config(epochs = 1, before_ns = 1.6, after_ns = 1.0, max_delay_ns = 1.0),
+    _, fixed, _ = train_model(train, val, Config(time_step = 0.2, epochs = 1, before_ns = 1.6, after_ns = 1.0, max_delay_ns = 1.0),
                               name = 'fixed', **kw)
     assert fixed['window'] == 'config'
     assert (fixed['before_samples'], fixed['after_samples'], fixed['max_delay_ns']) == (8, 5, 1.0)
@@ -85,14 +89,14 @@ def test_window_is_measured_unless_set(tmp_path):
 def test_train_on_real_pairs(tmp_path):
     train, val = make_copies(300, seed = 1), make_copies(100, seed = 2)
     kw = dict(output_dir = str(tmp_path), figures_dir = str(tmp_path), device = torch.device('cpu'))
-    _, meta, history = train_model(train, val, Config(epochs = 2, pairs = 'real', copy_delay_ns = 1.13),
+    _, meta, history = train_model(train, val, Config(time_step = 0.2, epochs = 2, pairs = 'real', copy_delay_ns = 1.13),
                                    name = 'real', **kw)
     assert meta['pairs'] == 'real' and meta['copy_delay_ns'] == 1.13
     assert all(v == pytest.approx(1.13, abs = 0.02) for v in meta['copy_delay_measured_ns'].values())
     assert history['val_predictions'].shape == (2, 100, 2)
     times = predict(str(tmp_path / 'real'), make_copies(50, seed = 3)[:, :, 0])   # times one channel, like any model
     assert times.shape == (50,) and np.all(np.isfinite(times))
-    _, virtual, _ = train_model(make_pulses(200), make_pulses(50, seed = 1), Config(epochs = 1), name = 'v', **kw)
+    _, virtual, _ = train_model(make_pulses(200), make_pulses(50, seed = 1), Config(time_step = 0.2, epochs = 1), name = 'v', **kw)
     assert virtual['pairs'] == 'virtual' and virtual['copy_delay_ns'] is None
 
 
@@ -100,26 +104,26 @@ def test_real_pairs_check_the_given_copy_delay(tmp_path):
     kw = dict(output_dir = str(tmp_path), figures_dir = str(tmp_path), device = torch.device('cpu'))
     train, val = make_copies(200, seed = 1), make_copies(50, seed = 2)
     with pytest.raises(ValueError, match = 'need copy_delay_ns'):
-        train_model(train, val, Config(epochs = 1, pairs = 'real'), **kw)
+        train_model(train, val, Config(time_step = 0.2, epochs = 1, pairs = 'real'), **kw)
     with pytest.raises(ValueError, match = 'one per detector'):
-        train_model(train, val, Config(epochs = 1, pairs = 'real', copy_delay_ns = [1.13, 1.0]), **kw)
+        train_model(train, val, Config(time_step = 0.2, epochs = 1, pairs = 'real', copy_delay_ns = [1.13, 1.0]), **kw)
     with pytest.warns(UserWarning, match = 'differ by more than'):             # the cable says 1.05, the data 1.13
-        train_model(train, val, Config(epochs = 1, pairs = 'real', copy_delay_ns = 1.05), name = 'off', **kw)
+        train_model(train, val, Config(time_step = 0.2, epochs = 1, pairs = 'real', copy_delay_ns = 1.05), name = 'off', **kw)
     with pytest.warns(UserWarning, match = 'same phase'):                      # 5 whole samples
         train_model(make_copies(200, delay_ns = 1.0, seed = 4), make_copies(50, delay_ns = 1.0, seed = 5),
-                    Config(epochs = 1, pairs = 'real', copy_delay_ns = [1.0]), name = 'locked', **kw)
+                    Config(time_step = 0.2, epochs = 1, pairs = 'real', copy_delay_ns = [1.0]), name = 'locked', **kw)
     shaped = make_copies(200, seed = 6)                                        # a slower copy: delay depends on level
     slow = make_copies(200, rise = 1.6, seed = 6)
     shaped[:, :, 1] = slow[:, :, 1]
     with pytest.warns(UserWarning, match = 'another shape'):
-        train_model(shaped, shaped[:50], Config(epochs = 1, pairs = 'real', copy_delay_ns = 1.13), name = 'shape', **kw)
+        train_model(shaped, shaped[:50], Config(time_step = 0.2, epochs = 1, pairs = 'real', copy_delay_ns = 1.13), name = 'shape', **kw)
 
 
 def test_pairs_and_pulse_shapes_must_match(tmp_path):
     kw = dict(output_dir = str(tmp_path), figures_dir = str(tmp_path), device = torch.device('cpu'))
     with pytest.raises(ValueError, match = r'\(N, M, 2\)'):
-        train_model(make_pulses(100), make_pulses(50, seed = 1), Config(epochs = 1, pairs = 'real'), **kw)
+        train_model(make_pulses(100), make_pulses(50, seed = 1), Config(time_step = 0.2, epochs = 1, pairs = 'real'), **kw)
     with pytest.raises(ValueError, match = 'one record per detector'):
-        train_model(make_copies(100), make_copies(50, seed = 1), Config(epochs = 1), **kw)
+        train_model(make_copies(100), make_copies(50, seed = 1), Config(time_step = 0.2, epochs = 1), **kw)
     with pytest.raises(ValueError, match = 'virtual'):
-        train_model(make_pulses(100), make_pulses(50, seed = 1), Config(epochs = 1, pairs = 'cable'), **kw)
+        train_model(make_pulses(100), make_pulses(50, seed = 1), Config(time_step = 0.2, epochs = 1, pairs = 'cable'), **kw)

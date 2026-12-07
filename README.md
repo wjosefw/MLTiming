@@ -36,7 +36,7 @@ Pulses are NumPy arrays (`.npy`, or `.npz` with the array under the key `data`):
 
 For training on *real pairs* (see [Virtual or real pairs](#virtual-or-real-pairs)) each detector is recorded twice, its signal split into two channels: the timed channel and its copy. Their channels come in pairs: an `(N, M, 4)` file holds two detectors, channels (0, 1) and (2, 3) by default, and an `(N, M, 2)` file can hold one.
 
-Each pulse must be **positive, baseline-subtracted and normalised to its maximum**: the crop is placed at a fixed fraction (10 %) of the maximum. `mltiming.preprocessing.normalize_by_max` does the normalisation (the maximum is the vertex of a parabola fitted around the highest sample), and the commands warn if the pulses do not look normalised. Set the sampling step with `time_step` in the config (0.2 ns by default).
+Each pulse must be **positive, baseline-subtracted and normalised to its maximum**: the crop is placed at a fixed fraction (10 %) of the maximum. `mltiming.preprocessing.normalize_by_max` does the normalisation (the maximum is the vertex of a parabola fitted around the highest sample), and the commands warn if the pulses do not look normalised. The sampling step is required: `--time-step` (ns) or `time_step` in the config.
 
 Training uses singles only, so the training files of different detectors need not hold the same events. Measuring a coincidence time resolution (CTR) needs test data where row *i* of both detectors is the same event: one `(N, M, 2)` file, or two `(N, M)` files with the same N.
 
@@ -46,19 +46,19 @@ Training uses singles only, so the training files of different detectors need no
 
 ```bash
 # One file per detector: one model each (named CNN_<file name> unless --name is given)
-mltiming train --data detA_train.npy --val-data detA_val.npy --name CNN_detA
-mltiming train --data detB_train.npy --val-data detB_val.npy --name CNN_detB
+mltiming train --time-step 0.2 --data detA_train.npy --val-data detA_val.npy --name CNN_detA
+mltiming train --time-step 0.2 --data detB_train.npy --val-data detB_val.npy --name CNN_detB
 
 # A coincidence file (N, M, 2): one model per channel (CNN_ch0, CNN_ch1), or one channel only
-mltiming train --data coinc_train.npy --val-data coinc_val.npy
-mltiming train --data coinc_train.npy --val-data coinc_val.npy --channels 1
+mltiming train --time-step 0.2 --data coinc_train.npy --val-data coinc_val.npy
+mltiming train --time-step 0.2 --data coinc_train.npy --val-data coinc_val.npy --channels 1
 
 # One model shared by both detectors, trained on their pulses pooled (CNN_shared)
-mltiming train --data coinc_train.npy --val-data coinc_val.npy --shared
-mltiming train --data detA_train.npy detB_train.npy --val-data detA_val.npy detB_val.npy --shared
+mltiming train --time-step 0.2 --data coinc_train.npy --val-data coinc_val.npy --shared
+mltiming train --time-step 0.2 --data detA_train.npy detB_train.npy --val-data detA_val.npy detB_val.npy --shared
 
 # Real pairs: an (N, M, 4) file, channels (0, 1) one detector and (2, 3) the other, timed channel then copy.
-# In real.yaml: pairs: real, and copy_delay_ns: [1.0, 1.0] (the copy's delay after the timed channel, per detector)
+# In real.yaml: time_step, pairs: real, and copy_delay_ns: [1.0, 1.0] (the copy's delay after the timed channel, per detector)
 mltiming train --data coinc4_train.npy --val-data coinc4_val.npy --config real.yaml
 # time on channel 1 with channel 0 as its copy (the copy then comes first: a negative copy_delay_ns)
 mltiming train --data coinc4_train.npy --val-data coinc4_val.npy --config real.yaml --channels 1 0
@@ -80,7 +80,7 @@ mltiming infer --checkpoint Trained_Models/CNN_detA Trained_Models/CNN_detB --da
 mltiming infer --checkpoint Trained_Models/CNN_shared --data coinc_test.npy
 ```
 
-For a coincidence, the command prints the CTR (FWHM of a Gaussian fit to the TOF distribution) and the offset between the detectors, and writes `t0 t1 tof` per event (ns) to `predictions/timing.txt` (`--output`) with the histogram next to it. The timestamps are in ns from the first sample, up to a constant of each model: only differences between detectors are meaningful. For files with more than two channels, choose the pair with `--channels` (for an `(N, M, 4)` real-pair file, the timed channels: `--channels 0 2`). A model trained on real pairs times one channel like any other.
+For a coincidence, the command prints the CTR (FWHM of a Gaussian fit to the TOF distribution, over the peak ± 2.5 FWHM) and the offset between the detectors, and writes `t0 t1 tof` per event (ns) to `predictions/timing.txt` (`--output`) with the histogram next to it. The timestamps are in ns from the first sample, up to a constant of each model: only differences between detectors are meaningful. For files with more than two channels, choose the pair with `--channels` (for an `(N, M, 4)` real-pair file, the timed channels: `--channels 0 2`). A model trained on real pairs times one channel like any other.
 
 ### Settings
 
@@ -142,7 +142,7 @@ Real pairs are experimental. On one 22Na LaBr<sub>3</sub> data set at 0.5 ns (on
 The sample data is a coincidence measurement of a <sup>22</sup>Na source between two LaBr<sub>3</sub>(Ce) detectors coupled to PMTs, digitised at 5 GS/s (931 samples per pulse): `(N, 931, 2)` arrays of 15 000 training, 5 000 validation and 30 000 test events, max-normalised. The quickstart and the examples above expect it in `sample_data/`:
 
 ```bash
-mltiming train --data sample_data/sample_data_pos0_train.npy --val-data sample_data/sample_data_pos0_val.npy
+mltiming train --time-step 0.2 --data sample_data/sample_data_pos0_train.npy --val-data sample_data/sample_data_pos0_val.npy
 mltiming infer --checkpoint Trained_Models/CNN_ch0 Trained_Models/CNN_ch1 --data sample_data/sample_data_pos0_test.npy
 ```
 

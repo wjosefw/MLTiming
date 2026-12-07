@@ -2,7 +2,7 @@
 # keeps its default (src/mltiming/config.py), and --model-type / --epochs / --seed / --time-step override it.
 
 # Data
-time_step: 0.2            # sampling step of your data (ns)
+time_step: null           # sampling step of your data (ns): required, here or with --time-step (0.2 for the sample data)
 
 # Training pairs: virtual (two delayed copies of each pulse; one pulse set per detector) or real (the detector's
 # signal recorded twice, e.g. split with a cable delay; two pulse sets per detector: the timed channel, then its copy)

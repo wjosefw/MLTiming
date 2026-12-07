@@ -7,7 +7,7 @@ from mltiming.cli import main
 
 
 def run_train(files, out, *extra):
-    main(['train', '--data', *files['train'], '--val-data', *files['val'], '--epochs', '1',
+    main(['train', '--time-step', '0.2', '--data', *files['train'], '--val-data', *files['val'], '--epochs', '1',
           '--output-dir', str(out), '--figures-dir', str(out / 'fig'), *extra])
 
 
@@ -53,10 +53,10 @@ def test_train_one_detector_per_file_and_shared(coincidence_files, tmp_path):
 
 
 def test_train_without_validation_files_holds_out_a_fraction(coincidence_files, tmp_path, capsys):
-    main(['train', '--data', coincidence_files['train'], '--channels', '0', '--epochs', '1',
+    main(['train', '--time-step', '0.2', '--data', coincidence_files['train'], '--channels', '0', '--epochs', '1',
           '--output-dir', str(tmp_path), '--figures-dir', str(tmp_path)])
     assert 'last 25 %' in capsys.readouterr().out and (tmp_path / 'CNN_ch0.pt').exists()
-    main(['train', '--data', coincidence_files['train'], '--channels', '1', '--epochs', '1', '--name', 'mine',
+    main(['train', '--time-step', '0.2', '--data', coincidence_files['train'], '--channels', '1', '--epochs', '1', '--name', 'mine',
           '--output-dir', str(tmp_path), '--figures-dir', str(tmp_path)])
     assert (tmp_path / 'mine.pt').exists()
 
@@ -95,3 +95,8 @@ def test_train_real_pairs_from_a_four_channel_file(real_pair_files, tmp_path):
     cfg.write_text('pairs: real\ncopy_delay_ns: 1.0\n')
     with pytest.raises(SystemExit, match = 'shared model with real pairs'):
         run_train(files, out, '--config', str(cfg), '--shared')
+
+
+def test_train_needs_the_time_step(coincidence_files, tmp_path):
+    with pytest.raises(SystemExit, match = 'time_step'):
+        main(['train', '--data', coincidence_files['train'], '--output-dir', str(tmp_path)])

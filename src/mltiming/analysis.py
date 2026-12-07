@@ -106,28 +106,46 @@ def plot_gaussian(array, shift, nbins = 51, label = ' ', range = 0.8, limit = 1,
     return fit
 
 
-def coincidence_resolution(tof, nbins = 51, range = 0.6):
+RANGE_FWHM = 2.5   # coincidence_resolution fits the peak +- this many FWHM (+- 0.6 ns at the paper's 240 ps)
+
+
+def coincidence_resolution(tof, nbins = 51, range = None):
     """
     Coincidence time resolution of a TOF distribution (ns): centred on its median first (real
     detector pairs can be offset by far more than the CTR: cables, digitiser channels), then on the
-    centroid of a Gaussian fit over median +- 6 ns, then fitted over that centroid +- range.
+    centroid of a Gaussian fit over median +- 6 ns (or the median of those events if that fit fails),
+    then fitted over that centroid +- range.
+    range None (default): RANGE_FWHM times the width of the distribution, so the fit covers the same
+    part of the peak whatever the CTR; the width is the FWHM of a first fit over RANGE_FWHM times a
+    robust FWHM (from the median absolute deviation). A number: that range (ns).
 
     Returns (offset, fit): the peak of the distribution (ns) and the GaussianFit of tof - centroid
     (fit.fwhm is the CTR in ns). Raises RuntimeError if the fit fails.
     """
     tof = np.asarray(tof, dtype = float)
     median = np.median(tof)
-    centroid = median + calculate_gaussian_center((tof - median)[np.newaxis, :], nbins = nbins, limit = 6)[0]
-    fit = fit_gaussian(tof, centroid, nbins = nbins, range = range)
+    counts, edges = np.histogram(tof - median, bins = nbins, range = [-6, 6])
+    coarse = fit_histogram(0.5 * (edges[1:] + edges[:-1]), counts)
+    near = tof[np.abs(tof - median) < 6]
+    # a peak narrower than one of those bins (~0.24 ns) can defeat that fit: then the median of the events near it
+    centroid = median + coarse.x0 if coarse.success and abs(coarse.x0) < 6 else np.median(near)
+    if range is None:
+        near = tof[np.abs(tof - centroid) < 6] - centroid
+        width = 2.35482 * 1.4826 * np.median(np.abs(near - np.median(near)))
+        first = fit_gaussian(tof, centroid, nbins = nbins, range = RANGE_FWHM * width, limit = max(1, RANGE_FWHM * width))
+        width = first.fwhm if first.success else width
+        range = RANGE_FWHM * width
+    fit = fit_gaussian(tof, centroid, nbins = nbins, range = range, limit = max(1, range))
     if not fit.success:
         raise RuntimeError(f'Gaussian fit failed: {fit.message}')
     return centroid + fit.x0, fit
 
 
-def plot_coincidence(tof, nbins = 51, range = 0.6, label = None, color = None):
-    """Histogram of tof - offset with its Gaussian fit (coincidence_resolution), labelled with the CTR.
-    Returns (offset, fit) as coincidence_resolution."""
+def plot_coincidence(tof, nbins = 51, range = None, label = None, color = None):
+    """Histogram of tof - offset with its Gaussian fit (coincidence_resolution, same range), labelled with
+    the CTR. Returns (offset, fit) as coincidence_resolution."""
     offset, fit = coincidence_resolution(tof, nbins = nbins, range = range)
     text = f'CTR {1000 * fit.fwhm:.1f} ps' if label is None else f'{label}: CTR {1000 * fit.fwhm:.1f} ps'
-    plot_gaussian(tof, offset - fit.x0, nbins = nbins, range = range, label = text, color = color)
+    half = (fit.centers[-1] - fit.centers[0]) * nbins / (nbins - 1) / 2     # the range of that fit
+    plot_gaussian(tof, offset - fit.x0, nbins = nbins, range = half, limit = max(1, half), label = text, color = color)
     return offset, fit

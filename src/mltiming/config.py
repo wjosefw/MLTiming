@@ -8,7 +8,7 @@ import yaml
 @dataclass
 class Config:
     # Data
-    time_step: float = 0.2            # sampling step of your data (ns)
+    time_step: float = None           # sampling step of your data (ns); required: no default fits every digitiser
 
     # Training pairs: 'virtual' (two delayed copies of each pulse; one pulse set per detector) or 'real' (the
     # detector's signal recorded twice, e.g. split with a cable delay between the copies; two pulse sets per
@@ -42,12 +42,12 @@ class Config:
     @property
     def before(self):
         """Crop samples before the edge sample, if before_ns is set (None: measured at training)."""
-        return None if self.before_ns is None else math.ceil(self.before_ns / self.time_step - 1e-9)
+        return None if self.before_ns is None else math.ceil(self.before_ns / require_time_step(self) - 1e-9)
 
     @property
     def after(self):
         """Crop samples from the edge sample on, if after_ns is set (None: measured at training)."""
-        return None if self.after_ns is None else math.ceil(self.after_ns / self.time_step - 1e-9)
+        return None if self.after_ns is None else math.ceil(self.after_ns / require_time_step(self) - 1e-9)
 
 
 def load_config(path = None, **overrides):
@@ -64,6 +64,14 @@ def load_config(path = None, **overrides):
         raise ValueError(f"Unknown config key(s): {', '.join(unknown)}. Known: {', '.join(sorted(known))}.")
     check_pairs(values.get('pairs', Config.pairs))
     return Config(**values)
+
+
+def require_time_step(cfg):
+    """cfg.time_step; ValueError if it is not set."""
+    if cfg.time_step is None:
+        raise ValueError('time_step is not set: give the sampling step of your data (ns) in the config '
+                         '(time_step) or with --time-step.')
+    return cfg.time_step
 
 
 PAIRS = ('virtual', 'real')

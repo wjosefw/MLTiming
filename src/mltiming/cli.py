@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from .config import load_config
+from .config import load_config, require_time_step
 from .data import check_pulses, load_detectors
 
 TRAIN_EXAMPLES = """
@@ -56,6 +56,10 @@ def train(args):
     from .training import train_model
     cfg = load_config(args.config, model_type = args.model_type, epochs = args.epochs, seed = args.seed,
                       time_step = args.time_step)
+    try:
+        require_time_step(cfg)
+    except ValueError as e:
+        raise SystemExit(str(e))
     if args.shared and cfg.pairs == 'real':
         raise SystemExit('A shared model with real pairs is not supported yet (each detector has its own copy delay): '
                          'train one model per detector.')

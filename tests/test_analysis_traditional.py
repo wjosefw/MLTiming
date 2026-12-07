@@ -20,6 +20,16 @@ def test_coincidence_resolution_finds_a_large_offset():
     assert fit.fwhm == pytest.approx(2.35482 * 0.12, rel = 0.03)
 
 
+@pytest.mark.parametrize('sd', [0.03, 0.12, 0.8])
+def test_coincidence_resolution_fit_range_follows_the_width(sd):
+    rng = np.random.default_rng(2)
+    tof = np.concatenate([rng.normal(-3.0, sd, 50000), rng.uniform(-9.0, 3.0, 2000)])   # peak on a flat background
+    offset, fit = coincidence_resolution(tof)
+    half = (fit.centers[-1] - fit.centers[0]) * 51 / 50 / 2
+    assert half == pytest.approx(2.5 * 2.35482 * sd, rel = 0.05)
+    assert offset == pytest.approx(-3.0, abs = sd / 10) and fit.fwhm == pytest.approx(2.35482 * sd, rel = 0.03)
+
+
 def test_leading_edge_time_in_ns():
     p = np.clip((np.arange(40) - 10) / 10, 0, 1)
     assert leading_edge_time(p, time_step = 0.2, threshold = 0.1) == pytest.approx(11 * 0.2)
