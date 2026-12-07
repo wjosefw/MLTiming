@@ -5,7 +5,7 @@ from mltiming.preprocessing import (apply_normalization, baseline_noise, copy_de
                                     normalize, normalize_by_max, real_pairs, threshold_crossing, virtual_pairs,
                                     window_from_singles)
 
-from conftest import make_copies
+from conftest import make_copies, make_pulses
 
 
 def ramp(m = 40, start = 10, length = 10):
@@ -146,3 +146,12 @@ def test_real_pairs_with_the_copy_delay_alone_match_the_timed_crop():
     pairs, labels = real_pairs(x[:, :, 0], x[:, :, 1], edges, 8, 5, 0.2, max_delay = 0.0, delay_ns = 0.6)
     np.testing.assert_allclose(pairs[:, :, 0], pairs[:, :, 1], atol = 1e-5)
     np.testing.assert_allclose(labels, 0, atol = 1e-6)
+
+
+def test_window_warns_when_the_delays_hit_their_floor():
+    """An edge of about one sample: the pair delays cannot shrink below one sample."""
+    fast = make_pulses(500, rise = 0.05)
+    with pytest.warns(UserWarning, match = 'floor'):
+        window = window_from_singles(fast, 0.2)
+    assert window['max_delay_ns'] == pytest.approx(0.2)
+

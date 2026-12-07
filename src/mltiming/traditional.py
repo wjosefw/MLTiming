@@ -18,8 +18,8 @@ def cfd_time(pulses, fraction, delay, time_step):
     """
     Constant fraction discrimination of each pulse: the bipolar signal c(t) = y(t - delay) -
     fraction * y(t), the delayed copy linearly interpolated (delay in ns, any value), timed at the
-    first upward zero crossing of c after its minimum (linearly interpolated). 0 for a pulse with no
-    such crossing; the last sample time if the minimum is the last sample.
+    first upward zero crossing of c after its minimum (linearly interpolated). NaN for a pulse with no
+    such crossing (as leading_edge_time), including one whose minimum is the last sample.
 
     pulses: (N, M) or one pulse (M,). Returns timestamps in ns from the first sample, (N,) or a float.
     """
@@ -48,6 +48,5 @@ def cfd_time(pulses, fraction, delay, time_step):
         slope = (c1 - c0) / (t1 - t0)
         crossing = -(c0 - slope * t0) / slope
     times = np.where(c0 == 0, t0, crossing)
-    times = np.where(found, times, 0.0)
-    times = np.where(imin == m - 1, t[-1], times)
+    times = np.where(found & (imin < m - 1), times, np.nan)
     return times if np.ndim(pulses) == 2 else float(times[0])

@@ -4,6 +4,8 @@ Pulses are arrays of shape (N, M): N events of M samples, positive, baseline-sub
 normalised to their maximum (see `normalize_by_max`). Real pairs need a second record of the same
 pulses (a copy, e.g. through a cable delay), also (N, M), row i the same event.
 """
+import warnings
+
 import numpy as np
 
 
@@ -231,6 +233,10 @@ def window_from_singles(pulses, time_step, threshold = 0.1, n_max = 20000):
     delay_level = max(DELAY_LEVEL, noise_level)
     level_point = float(np.nanmedian(threshold_crossing(x, delay_level) - cross))   # samples, relative to the crossing
     delay_samples = max(1.0, end[after] - level_point)
+    if delay_samples == 1.0:
+        warnings.warn(f'The edge is too fast for the sampling ({time_step:g} ns): the pair delays fall to their floor '
+                      'of one sample, so the labels take only three values (-1, 0, +1 samples). Timing from such pairs '
+                      'was worse on coarsely sampled data; consider a finer sampling, or set max_delay_ns.')
     return dict(before = before, after = after, max_delay_ns = round(delay_samples * time_step, 9),
                 noise_sd = sd, noise_level = noise_level, end_level = level_at(end[after]), delay_level = delay_level)
 

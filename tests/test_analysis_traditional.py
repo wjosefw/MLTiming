@@ -53,3 +53,11 @@ def test_cfd_time_follows_a_whole_sample_shift():
     p = make_pulses(5, noise = 0.0)
     shifted = delay(p, 7)
     np.testing.assert_allclose(cfd_time(shifted, 0.2, 2.0, 0.2) - cfd_time(p, 0.2, 2.0, 0.2), 7 * 0.2, atol = 1e-9)
+
+
+def test_cfd_time_is_nan_without_a_crossing():
+    p = make_pulses(3, noise = 0.0)
+    p[1] = np.linspace(1, 0, p.shape[1])             # falling only: no upward zero crossing after the minimum
+    times = cfd_time(p, 0.2, 2.0, 0.2)
+    assert np.isnan(times[1]) and np.isfinite(times[[0, 2]]).all()
+

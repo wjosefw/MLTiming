@@ -185,6 +185,9 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     """
     cfg = config or Config()
     require_time_step(cfg)
+    if cfg.model_type == 'KAN' and cfg.kan_architecture[0] != cfg.moments_order:
+        raise ValueError(f'The KAN reads {cfg.moments_order} moments (moments_order), but kan_architecture starts with '
+                         f'{cfg.kan_architecture[0]} inputs: make them equal.')
     pair_cls = pair_type(check_pairs(cfg.pairs))
     two = pair_cls.records == 2
     for split, x in (('training', train_pulses), ('validation', val_pulses)):
