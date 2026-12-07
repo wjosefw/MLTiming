@@ -141,12 +141,17 @@ def infer(args):
         t0, t1 = predict(models[0], a.pulses), predict(models[1], b.pulses)
         tof = t0 - t1
         plt.figure()
-        offset, fit = plot_coincidence(tof, nbins = args.nbins, label = f'TOF {a.label} - {b.label}')
-        plt.xlabel(r'$\Delta t$ - offset (ns)')
-        plt.ylabel('Counts')
         print(f'{len(tof)} coincidences, {a.label} - {b.label}')
-        print(f'Offset (peak of the TOF distribution): {offset * 1000:.2f} ps')
-        print(f'CTR (FWHM): {fit.fwhm * 1000:.2f} +/- {fit.fwhm_err * 1000:.2f} ps')
+        try:
+            offset, fit = plot_coincidence(tof, nbins = args.nbins, label = f'TOF {a.label} - {b.label}')
+            plt.xlabel(r'$\Delta t$ - offset (ns)')
+            print(f'Offset (peak of the TOF distribution): {offset * 1000:.2f} ps')
+            print(f'CTR (FWHM): {fit.fwhm * 1000:.2f} +/- {fit.fwhm_err * 1000:.2f} ps')
+        except RuntimeError as e:          # no CTR: the timestamps are still saved, and their histogram
+            print(f'No CTR: {e}')
+            plt.hist(tof - np.median(tof), bins = args.nbins)
+            plt.xlabel(r'$\Delta t$ - median (ns)')
+        plt.ylabel('Counts')
         np.savetxt(args.output, np.column_stack([t0, t1, tof]), fmt = '%.6f',
                    header = f't_{a.label} t_{b.label} tof (ns)')
     plt.savefig(figure)

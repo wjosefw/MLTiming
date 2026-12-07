@@ -30,6 +30,14 @@ def test_coincidence_resolution_fit_range_follows_the_width(sd):
     assert offset == pytest.approx(-3.0, abs = sd / 10) and fit.fwhm == pytest.approx(2.35482 * sd, rel = 0.03)
 
 
+def test_coincidence_resolution_rejects_a_spike():
+    """A narrow spike on a wide distribution (times locked to the sampling grid): a fit to the spike is not a CTR."""
+    rng = np.random.default_rng(3)
+    tof = np.concatenate([rng.normal(0, 0.01, 6000), rng.uniform(-5, 5, 14000)])
+    with pytest.raises(RuntimeError, match = 'not the peak'):
+        coincidence_resolution(tof)
+
+
 def test_leading_edge_time_in_ns():
     p = np.clip((np.arange(40) - 10) / 10, 0, 1)
     assert leading_edge_time(p, time_step = 0.2, threshold = 0.1) == pytest.approx(11 * 0.2)

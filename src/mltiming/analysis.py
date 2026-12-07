@@ -107,6 +107,7 @@ def plot_gaussian(array, shift, nbins = 51, label = ' ', range = 0.8, limit = 1,
 
 
 RANGE_FWHM = 2.5   # coincidence_resolution fits the peak +- this many FWHM (+- 0.6 ns at the paper's 240 ps)
+MIN_INSIDE = 0.5   # a fit is the CTR only if this share of the events is within +- FWHM of its peak (Gaussian: 98 %)
 
 
 def coincidence_resolution(tof, nbins = 51, range = None):
@@ -119,8 +120,13 @@ def coincidence_resolution(tof, nbins = 51, range = None):
     part of the peak whatever the CTR; the width is the FWHM of a first fit over RANGE_FWHM times a
     robust FWHM (from the median absolute deviation). A number: that range (ns).
 
+    The fit must be the peak of the distribution: under MIN_INSIDE of the events within +- FWHM of it (a Gaussian
+    holds 98 %, measured peaks 97-98 %) means it locked onto a spike. Times locked to the sampling grid (an
+    untrained model, a CFD timing in the baseline noise) give TOFs on a lattice of whole samples, and a fit to its
+    central spike reads as a CTR of a few tens of ps.
+
     Returns (offset, fit): the peak of the distribution (ns) and the GaussianFit of tof - centroid
-    (fit.fwhm is the CTR in ns). Raises RuntimeError if the fit fails.
+    (fit.fwhm is the CTR in ns). Raises RuntimeError if the fit fails or is not the peak.
     """
     tof = np.asarray(tof, dtype = float)
     median = np.median(tof)
@@ -138,6 +144,11 @@ def coincidence_resolution(tof, nbins = 51, range = None):
     fit = fit_gaussian(tof, centroid, nbins = nbins, range = range, limit = max(1, range))
     if not fit.success:
         raise RuntimeError(f'Gaussian fit failed: {fit.message}')
+    inside = np.mean(np.abs(tof - centroid - fit.x0) < fit.fwhm)
+    if inside < MIN_INSIDE:
+        raise RuntimeError(f'The Gaussian fit ({1000 * fit.fwhm:.1f} ps FWHM) is not the peak of the distribution: only '
+                           f'{100 * inside:.0f} % of the events are within +- FWHM of it (a Gaussian peak: 98 %). The '
+                           'times are likely locked to the sampling grid (e.g. an untrained model).')
     return centroid + fit.x0, fit
 
 
