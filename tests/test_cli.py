@@ -1,3 +1,5 @@
+import json
+
 import numpy as np
 import pytest
 
@@ -66,3 +68,21 @@ def test_infer_rejects_misaligned_files(coincidence_files, tmp_path):
     with pytest.raises(SystemExit, match = 'different numbers of events'):
         main(['infer', '--checkpoint', str(tmp_path / 'CNN_ch0'), '--data', str(tmp_path / 'short.npy'),
               str(tmp_path / 'long.npy')])
+
+
+def test_train_real_pairs_from_a_four_channel_file(real_pair_files, tmp_path):
+    out = tmp_path / 'models'
+    run_train({s: [real_pair_files[s]] for s in ('train', 'val')}, out, '--pairs', 'real')
+    assert (out / 'CNN_ch0.pt').exists() and (out / 'CNN_ch2.pt').exists()
+    meta = json.load(open(out / 'CNN_ch2.json'))
+    assert meta['pairs'] == 'real' and meta['copy_delay_ns'] == pytest.approx(-0.87, abs = 0.01)
+    tof = tmp_path / 'tof.txt'
+    main(['infer', '--checkpoint', str(out / 'CNN_ch0'), str(out / 'CNN_ch2'), '--data', real_pair_files['test'],
+          '--channels', '0', '2', '--output', str(tof)])
+    assert np.loadtxt(tof).shape == (200, 3)
+    run_train({s: [real_pair_files[s]] for s in ('train', 'val')}, out, '--pairs', 'real', '--channels', '1', '0',
+              '--copy-delay', '-1.13')
+    meta = json.load(open(out / 'CNN_ch1.json'))
+    assert meta['copy_delay_ns'] == -1.13 and meta['copy_delay'] == 'config'
+    with pytest.raises(SystemExit, match = 'shared model with real pairs'):
+        run_train({s: [real_pair_files[s]] for s in ('train', 'val')}, out, '--pairs', 'real', '--shared')

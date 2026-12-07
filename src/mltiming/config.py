@@ -10,13 +10,20 @@ class Config:
     # Data
     time_step: float = 0.2            # sampling step of your data (ns)
 
-    # Crop and virtual pairs. None (default): measured on each detector's training pulses
+    # Training pairs: 'virtual' (two delayed copies of each pulse; one pulse set per detector) or 'real' (the
+    # detector's signal recorded twice, e.g. split with a cable delay between the copies; two pulse sets per
+    # detector, (N, M, 2): the timed channel, then its copy)
+    pairs: str = 'virtual'
+    copy_delay_ns: float = None       # real pairs: fixed delay of the copy after the timed channel (ns, either sign);
+                                      # None: measured on the training pulses (preprocessing.copy_delay)
+
+    # Crop and pair delays. None (default): measured on each detector's training pulses (of the timed channel)
     # (preprocessing.window_from_singles: the crop keeps ~4 baseline samples before the pulse leaves the noise
-    # and ends at ~30 % of the edge; the delay keeps every copy's edge above the noise). Set them to override.
+    # and ends at ~30 % of the edge; the delay keeps every copy's edge up to 5 %). Set them to override.
     threshold: float = 0.1            # crop reference: crossing of this fraction of the maximum
     before_ns: float = None           # kept before the crossing
     after_ns: float = None            # kept after it
-    max_delay_ns: float = None        # max delay of each virtual-pair member
+    max_delay_ns: float = None        # max random delay of each pair member
 
     # Model
     model_type: str = 'CNN'           # CNN, MLPWAVE (MLP on the crop), MLP (on moments) or KAN (on moments)
@@ -54,4 +61,14 @@ def load_config(path = None, **overrides):
     unknown = sorted(set(values) - known)
     if unknown:
         raise ValueError(f"Unknown config key(s): {', '.join(unknown)}. Known: {', '.join(sorted(known))}.")
+    check_pairs(values.get('pairs', Config.pairs))
     return Config(**values)
+
+
+PAIRS = ('virtual', 'real')
+
+
+def check_pairs(pairs):
+    if pairs not in PAIRS:
+        raise ValueError(f"pairs must be 'virtual' or 'real' (got {pairs!r}).")
+    return pairs

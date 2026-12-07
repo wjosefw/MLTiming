@@ -9,7 +9,7 @@ from mltiming.inference import load_checkpoint, predict, time_of_flight
 from mltiming.models import CNN, MLP, build_model
 from mltiming.training import train_model
 
-from conftest import delay, make_pulses
+from conftest import delay, make_copies, make_pulses
 
 
 def test_models_take_crops_with_or_without_channel_axis():
@@ -80,3 +80,33 @@ def test_window_is_measured_unless_set(tmp_path):
                               name = 'fixed', **kw)
     assert fixed['window'] == 'config'
     assert (fixed['before_samples'], fixed['after_samples'], fixed['max_delay_ns']) == (8, 5, 1.0)
+
+
+def test_train_on_real_pairs(tmp_path, capsys):
+    train, val = make_copies(300, seed = 1), make_copies(100, seed = 2)
+    kw = dict(output_dir = str(tmp_path), figures_dir = str(tmp_path), device = torch.device('cpu'))
+    _, meta, history = train_model(train, val, Config(epochs = 2, pairs = 'real'), name = 'real', **kw)
+    assert meta['pairs'] == 'real' and meta['copy_delay'] == 'measured'
+    assert meta['copy_delay_ns'] == pytest.approx(1.13, abs = 0.01)
+    assert history['val_predictions'].shape == (2, 100, 2)
+    times = predict(str(tmp_path / 'real'), make_copies(50, seed = 3)[:, :, 0])   # times one channel, like any model
+    assert times.shape == (50,) and np.all(np.isfinite(times))
+    _, given, _ = train_model(train, val, Config(epochs = 1, pairs = 'real', copy_delay_ns = 1.1), name = 'given', **kw)
+    assert given['copy_delay'] == 'config' and given['copy_delay_ns'] == 1.1
+    # a copy delay of whole samples: the records share the sampling phase, and training says so
+    capsys.readouterr()
+    train_model(make_copies(200, delay_ns = 1.0, seed = 4), make_copies(50, delay_ns = 1.0, seed = 5),
+                Config(epochs = 1, pairs = 'real'), name = 'locked', **kw)
+    assert 'same phase' in capsys.readouterr().out
+    _, virtual, _ = train_model(make_pulses(200), make_pulses(50, seed = 1), Config(epochs = 1), name = 'v', **kw)
+    assert virtual['pairs'] == 'virtual' and virtual['copy_delay_ns'] is None
+
+
+def test_pairs_and_pulse_shapes_must_match(tmp_path):
+    kw = dict(output_dir = str(tmp_path), figures_dir = str(tmp_path), device = torch.device('cpu'))
+    with pytest.raises(ValueError, match = r'\(N, M, 2\)'):
+        train_model(make_pulses(100), make_pulses(50, seed = 1), Config(epochs = 1, pairs = 'real'), **kw)
+    with pytest.raises(ValueError, match = 'one record per detector'):
+        train_model(make_copies(100), make_copies(50, seed = 1), Config(epochs = 1), **kw)
+    with pytest.raises(ValueError, match = 'virtual'):
+        train_model(make_pulses(100), make_pulses(50, seed = 1), Config(epochs = 1, pairs = 'cable'), **kw)

@@ -1,16 +1,22 @@
 # MLTiming training settings. Pass with `mltiming train --config configs/default.yaml`; any key left out
-# keeps its default (src/mltiming/config.py), and --model-type / --epochs / --seed / --time-step override it.
+# keeps its default (src/mltiming/config.py), and --pairs / --copy-delay / --model-type / --epochs / --seed /
+# --time-step override it.
 
 # Data
 time_step: 0.2            # sampling step of your data (ns)
 
-# Crop and virtual pairs. Left empty (null), they are measured on each detector's training pulses: the crop
+# Training pairs: virtual (two delayed copies of each pulse; one pulse set per detector) or real (the detector's
+# signal recorded twice, e.g. split with a cable delay; two pulse sets per detector: the timed channel, then its copy)
+pairs: virtual
+copy_delay_ns: null       # real pairs: fixed delay of the copy after the timed channel (ns); null: measured
+
+# Crop and pair delays. Left empty (null), they are measured on each detector's training pulses: the crop
 # keeps ~4 baseline samples before the pulse leaves the noise (3 baseline sd) and ends at ~30 % of the edge, and
 # the delay keeps every copy's edge up to 5 % of the maximum. Training prints the result. Give values (ns) to override.
 threshold: 0.1            # crop reference: crossing of this fraction of the maximum
 before_ns: null           # kept before the crossing (8 samples on the paper's LaBr3 data at 0.2 ns)
 after_ns: null            # kept after it (5 samples there)
-max_delay_ns: null        # max delay of each virtual-pair member (1.0 ns there)
+max_delay_ns: null        # max random delay of each pair member (1.0 ns there)
 
 # Model
 model_type: CNN           # CNN, MLPWAVE (MLP on the crop), MLP (on moments) or KAN (on moments)

@@ -12,7 +12,7 @@
   <a href="https://doi.org/10.1109/TRPMS.2026.3673922"><img src="https://img.shields.io/badge/paper-10.1109%2FTRPMS.2026.3673922-informational" alt="paper"></a>
 </p>
 
-MLTiming trains a small network to assign a timestamp to each pulse of a radiation detector, using only that detector's own pulses: no coincidences with another detector and no simulations. Each pulse is copied twice with two known random delays (a *virtual pair*), and the network is trained so that the difference of its outputs on the two copies equals the difference of the delays. A trained model per detector then gives the coincidence time of flight (TOF) of any detector pair.
+MLTiming trains a small network to assign a timestamp to each pulse of a radiation detector, using only that detector's own pulses: no coincidences with another detector and no simulations. Each pulse is copied twice with two known random delays (a *virtual pair*), and the network is trained so that the difference of its outputs on the two copies equals the difference of the delays. If each detector is recorded twice (its signal split, for example with a cable delay), the pairs can also be *real*: the pulse and its second recording, with independent electronic noise. A trained model per detector then gives the coincidence time of flight (TOF) of any detector pair.
 
 The method is described in ["MLTiming: Pairwise-Constrained Learning for Improving Timing Resolution in TOF-PET"](https://doi.org/10.1109/TRPMS.2026.3673922), IEEE Transactions on Radiation and Plasma Medical Sciences (2026). Four architectures are included: a CNN and an MLP on the cropped waveform (`CNN`, `MLPWAVE`), and an MLP and a KAN on its moments (`MLP`, `KAN`).
 
@@ -34,6 +34,8 @@ Pulses are NumPy arrays (`.npy`, or `.npz` with the array under the key `data`):
 - **one detector per file**: shape `(N, M)`, N events of M samples; or
 - **several detectors recorded together**: shape `(N, M, C)`, C channels, where row *i* of every channel is the same event (for example a coincidence pair, C = 2).
 
+For training on *real pairs* (see [Virtual or real pairs](#virtual-or-real-pairs)) each detector is recorded twice, its signal split into two channels: the timed channel and its copy. Their channels come in pairs: an `(N, M, 4)` file holds two detectors, channels (0, 1) and (2, 3) by default, and an `(N, M, 2)` file can hold one.
+
 Each pulse must be **positive, baseline-subtracted and normalised to its maximum**: the crop is placed at a fixed fraction (10 %) of the maximum. `mltiming.preprocessing.normalize_by_max` does the normalisation (the maximum is the vertex of a parabola fitted around the highest sample), and the commands warn if the pulses do not look normalised. Set the sampling step with `time_step` in the config (0.2 ns by default).
 
 Training uses singles only, so the training files of different detectors need not hold the same events. Measuring a coincidence time resolution (CTR) needs test data where row *i* of both detectors is the same event: one `(N, M, 2)` file, or two `(N, M)` files with the same N.
@@ -54,6 +56,11 @@ mltiming train --data coinc_train.npy --val-data coinc_val.npy --channels 1
 # One model shared by both detectors, trained on their pulses pooled (CNN_shared)
 mltiming train --data coinc_train.npy --val-data coinc_val.npy --shared
 mltiming train --data detA_train.npy detB_train.npy --val-data detA_val.npy detB_val.npy --shared
+
+# Real pairs: an (N, M, 4) file, channels (0, 1) one detector and (2, 3) the other, timed channel then copy
+mltiming train --data coinc4_train.npy --val-data coinc4_val.npy --pairs real
+# time on channel 1 with channel 0 as its copy, and give the copy delay (ns) instead of measuring it
+mltiming train --data coinc4_train.npy --val-data coinc4_val.npy --pairs real --channels 1 0 --copy-delay -1.02
 ```
 
 Without `--val-data`, the last 25 % of each detector's events are held out for validation (`--val-fraction`). Each model is saved to `Trained_Models/` as `<name>.pt` (weights) and `<name>.json` (the architecture and preprocessing settings inference needs); the loss curves and validation plots go to `figures/`. `mltiming train --help` lists every option.
@@ -72,13 +79,13 @@ mltiming infer --checkpoint Trained_Models/CNN_detA Trained_Models/CNN_detB --da
 mltiming infer --checkpoint Trained_Models/CNN_shared --data coinc_test.npy
 ```
 
-For a coincidence, the command prints the CTR (FWHM of a Gaussian fit to the TOF distribution) and the offset between the detectors, and writes `t0 t1 tof` per event (ns) to `predictions/timing.txt` (`--output`) with the histogram next to it. The timestamps are in ns from the first sample, up to a constant of each model: only differences between detectors are meaningful. For files with more than two channels, choose the pair with `--channels`.
+For a coincidence, the command prints the CTR (FWHM of a Gaussian fit to the TOF distribution) and the offset between the detectors, and writes `t0 t1 tof` per event (ns) to `predictions/timing.txt` (`--output`) with the histogram next to it. The timestamps are in ns from the first sample, up to a constant of each model: only differences between detectors are meaningful. For files with more than two channels, choose the pair with `--channels` (for an `(N, M, 4)` real-pair file, the timed channels: `--channels 0 2`). A model trained on real pairs times one channel like any other.
 
 ### Settings
 
-Training settings live in [configs/default.yaml](configs/default.yaml): copy it, edit it and pass it with `--config my.yaml`. `--model-type`, `--epochs`, `--seed` and `--time-step` override it on the command line.
+Training settings live in [configs/default.yaml](configs/default.yaml): copy it, edit it and pass it with `--config my.yaml`. `--pairs`, `--copy-delay`, `--model-type`, `--epochs`, `--seed` and `--time-step` override it on the command line.
 
-The crop and the virtual-pair delays set how much of the rising edge the network sees, and timing works best when it sees only its first part. By default they are measured on each detector's own training pulses, from its baseline noise and its rising edge:
+The crop and the pair delays set how much of the rising edge the network sees, and timing works best when it sees only its first part. By default they are measured on each detector's own training pulses, from its baseline noise and its rising edge:
 
 - **Start of the crop:** a typical pulse keeps 4 samples of baseline before it leaves the noise (the point where its edge reaches 3 baseline standard deviations).
 - **End of the crop:** a typical pulse, undelayed, is cut where its edge reaches about 30 % of the maximum.
@@ -119,6 +126,14 @@ Since training uses singles only, one model can also learn from the pulses of se
 
 The two are the same within the fit errors (one seed), and the shared model takes one training run for both detectors.
 
+## Virtual or real pairs
+
+By default (`pairs: virtual`) each training pair is two copies of the same pulse, each delayed by a random whole number of samples: one record per detector is enough. The two copies carry the same noise, so the loss cannot see noise that the network amplifies.
+
+With `pairs: real` (`--pairs real`) each pair is the pulse and a second recording of it, for example the detector signal split into two digitizer channels with a cable between them: the same pulse, its own electronic noise, and a fixed delay. Each member is then delayed by its own random whole number of samples, as for virtual pairs, and the label is exact whatever the delay. The copy delay is measured on the training pulses (median difference of the 20 % crossings, copy minus timed; `copy_delay_ns` / `--copy-delay` to set it). Training warns if the delay is a whole number of samples: both records are then sampled at the same phase, and a delay away from whole and half samples is better. The window is measured on the timed channel. A shared model (`--shared`) is not supported with real pairs yet.
+
+Real pairs are experimental. On one 22Na LaBr<sub>3</sub> data set at 0.5 ns (one seed) they removed the loss of CTR with long training that virtual pairs showed there, but they timed higher on the rising edge than virtual pairs and gave a worse CTR on clean channels.
+
 ## Sample data
 
 > **TODO:** the sample data (`sample_data_pos0_{train,val,test}.npy`, 370 MB) is too large for the repository and will be published on Zenodo.
@@ -134,7 +149,7 @@ mltiming infer --checkpoint Trained_Models/CNN_ch0 Trained_Models/CNN_ch1 --data
 
 | Path | Contents |
 |---|---|
-| [src/mltiming/](src/mltiming/) | the package: `preprocessing` (normalisation, crop, virtual pairs), `models`, `training`, `inference`, `analysis` (Gaussian fits, CTR), `traditional` (LED, CFD), `data` (loading, detectors), `config`, `cli` |
+| [src/mltiming/](src/mltiming/) | the package: `preprocessing` (normalisation, crop, virtual and real pairs), `models`, `training`, `inference`, `analysis` (Gaussian fits, CTR), `traditional` (LED, CFD), `data` (loading, detectors), `config`, `cli` |
 | [configs/](configs/) | default training settings |
 | [notebooks/](notebooks/) | `quickstart`; `data_processing` and `traditional_methods`, which reproduce the paper's data preparation and LED / CFD reference on the lab's full dataset (not distributed) |
 | [tests/](tests/) | `pytest`, on synthetic pulses |

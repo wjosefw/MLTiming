@@ -1,5 +1,6 @@
 """Pairwise training on singles: a model is trained so that the difference of its outputs on the two
-members of a virtual pair (two delayed copies of one pulse) matches the difference of their delays."""
+members of a pair matches their known time difference. A virtual pair is two delayed copies of one
+pulse; a real pair is the pulse and its second recording (e.g. through a cable), each delayed further."""
 import json
 import os
 import random
@@ -9,10 +10,12 @@ import numpy as np
 import torch
 
 from . import __version__
-from .config import Config
+from .config import Config, check_pairs
 from .models import CNN_MIN_POINTS, build_model, count_parameters
-from .preprocessing import (apply_normalization, crop_pulses, moments, normalize, virtual_pairs,
-                            window_from_singles)
+from .preprocessing import (apply_normalization, copy_delay, crop_pulses, moments, normalize, real_pairs,
+                            virtual_pairs, window_from_singles)
+
+PHASE_LOCK_SAMPLES = 0.1  # a copy delay this close to a whole number of samples: copies sampled at the same phase
 
 
 def set_seed(seed):
@@ -145,21 +148,34 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     """
     Train one MLTiming model on singles and save it.
 
-    train_pulses, val_pulses: (N, M) max-normalised pulses of one detector, or of several detectors
-    concatenated (a model shared by them). config: a Config (defaults if None). detectors: labels of
-    the detectors the pulses come from, stored in the metadata. log_every: epochs between progress lines.
+    train_pulses, val_pulses: max-normalised pulses of one detector, or of several detectors concatenated (a
+    model shared by them; virtual pairs only). Virtual pairs (config.pairs = 'virtual'): (N, M). Real pairs
+    ('real'): (N, M, 2), the timed channel and its copy, row i the same event. config: a Config (defaults if
+    None). detectors: labels of the detectors the pulses come from, stored in the metadata. log_every: epochs
+    between progress lines.
     The crop and the delays come from the config, or, where it leaves them unset (the default), from
-    preprocessing.window_from_singles on train_pulses (for a shared model: on all its detectors' pulses).
+    preprocessing.window_from_singles on the timed channel of train_pulses (for a shared model: on all its
+    detectors' pulses). Real pairs: the copy delay is config.copy_delay_ns, or measured on train_pulses
+    (preprocessing.copy_delay).
 
     Saves output_dir/name.pt and name.json, and figures_dir/name_{loss,val_delays,val_error}.png.
     Returns (model, metadata, history), history as train_loop's.
     """
     cfg = config or Config()
+    real = check_pairs(cfg.pairs) == 'real'
+    for split, x in (('training', train_pulses), ('validation', val_pulses)):
+        if real and (np.ndim(x) != 3 or np.shape(x)[2] != 2):
+            raise ValueError(f'Real pairs need two records per detector, (N, M, 2): the timed channel and its copy. '
+                             f'The {split} pulses have shape {np.shape(x)}.')
+        if not real and np.ndim(x) != 2:
+            raise ValueError(f'Virtual pairs need one record per detector, (N, M). The {split} pulses have shape '
+                             f'{np.shape(x)}: pick one channel, or set pairs to real for (N, M, 2) copies.')
+    timed, timed_val = (train_pulses[:, :, 0], val_pulses[:, :, 0]) if real else (train_pulses, val_pulses)
     set_seed(cfg.seed)
-    # Crop and delays: measured on the training pulses unless set in the config
+    # Crop and delays: measured on the (timed) training pulses unless set in the config
     window = None
     if None in (cfg.before_ns, cfg.after_ns, cfg.max_delay_ns):
-        window = window_from_singles(train_pulses, cfg.time_step, cfg.threshold)
+        window = window_from_singles(timed, cfg.time_step, cfg.threshold)
     before = window['before'] if cfg.before_ns is None else cfg.before
     after = window['after'] if cfg.after_ns is None else cfg.after
     max_delay = window['max_delay_ns'] if cfg.max_delay_ns is None else cfg.max_delay_ns
@@ -168,16 +184,34 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
               'baseline samples added before the crossing (extra baseline does not hurt timing)', flush = True)
         before = CNN_MIN_POINTS - after
 
-    # Virtual pairs: two copies of each pulse, each delayed by a random whole number of samples, cut at the crop
-    _, edge_train = crop_pulses(train_pulses, cfg.threshold, before, after)
-    _, edge_val = crop_pulses(val_pulses, cfg.threshold, before, after)
-    train, y_train = virtual_pairs(train_pulses, edge_train, before, after, cfg.time_step, max_delay)
-    val, y_val = virtual_pairs(val_pulses, edge_val, before, after, cfg.time_step, max_delay)
+    # Pairs: each member delayed by a random whole number of samples, cut at the crop. Virtual: two copies of
+    # each pulse. Real: the pulse and its copy (independent electronic noise, known delay).
+    _, edge_train = crop_pulses(timed, cfg.threshold, before, after)
+    _, edge_val = crop_pulses(timed_val, cfg.threshold, before, after)
+    delay_ns = None
+    if real:
+        delay_ns = cfg.copy_delay_ns
+        if delay_ns is None:
+            delay_ns = copy_delay(timed[:20000], train_pulses[:20000, :, 1], cfg.time_step)
+        phase = delay_ns / cfg.time_step
+        print(f"{name}: real pairs, copy delay {delay_ns:+.4f} ns ({phase:+.3f} samples, "
+              f"{'from the config' if cfg.copy_delay_ns is not None else 'measured'})", flush = True)
+        if abs(phase - round(phase)) < PHASE_LOCK_SAMPLES:
+            print(f'{name}: the copy delay is a whole number of samples (within {PHASE_LOCK_SAMPLES}): both records are '
+                  'sampled at the same phase, so the pairs cannot show phase-dependent timing errors. A delay away '
+                  'from whole (and half) samples is better.', flush = True)
+        train, y_train = real_pairs(timed, train_pulses[:, :, 1], edge_train, before, after, cfg.time_step,
+                                    max_delay, delay_ns)
+        val, y_val = real_pairs(timed_val, val_pulses[:, :, 1], edge_val, before, after, cfg.time_step,
+                                max_delay, delay_ns)
+    else:
+        train, y_train = virtual_pairs(timed, edge_train, before, after, cfg.time_step, max_delay)
+        val, y_val = virtual_pairs(timed_val, edge_val, before, after, cfg.time_step, max_delay)
 
     source = 'from the config' if window is None else (f"measured: baseline noise {100 * window['noise_sd']:.2f} % of "
                                                          f"the maximum, crop ends at {100 * window['end_level']:.0f} % of the edge")
-    print(f'{name}: {len(train_pulses)} training and {len(val_pulses)} validation pulses. Window {before} + {after} '
-          f'samples, delays up to {max_delay:g} ns ({source})', flush = True)
+    print(f'{name}: {len(train_pulses)} training and {len(val_pulses)} validation pulses ({cfg.pairs} pairs). Window '
+          f'{before} + {after} samples, delays up to {max_delay:g} ns ({source})', flush = True)
 
     params = None
     if cfg.model_type in ('MLP', 'KAN'):
@@ -195,6 +229,9 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
         'before_samples': before,
         'after_samples': after,
         'max_delay_ns': max_delay,
+        'pairs': cfg.pairs,
+        'copy_delay_ns': delay_ns,
+        'copy_delay': None if not real else ('config' if cfg.copy_delay_ns is not None else 'measured'),
         'window': 'measured' if window is not None else 'config',
         'baseline_noise': window['noise_sd'] if window is not None else None,
         'normalization_method': cfg.normalization_method,

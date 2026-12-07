@@ -1,9 +1,11 @@
 import numpy as np
 import pytest
 
-from mltiming.preprocessing import (apply_normalization, baseline_noise, crop_pulses, moments,
-                                    normalize, normalize_by_max, threshold_crossing, virtual_pairs,
+from mltiming.preprocessing import (apply_normalization, baseline_noise, copy_delay, crop_pulses, moments,
+                                    normalize, normalize_by_max, real_pairs, threshold_crossing, virtual_pairs,
                                     window_from_singles)
+
+from conftest import make_copies
 
 
 def ramp(m = 40, start = 10, length = 10):
@@ -109,3 +111,38 @@ def test_normalize_by_max_finds_the_peak_between_samples():
     out = normalize_by_max(pulse[None, :])
     assert out.max() == pytest.approx(1.0, abs = 1e-3) and out.max() < 1.0
     assert normalize_by_max(np.stack([pulse, pulse], -1)[None]).shape == (1, 40, 2)
+
+
+@pytest.mark.parametrize('delay_ns', [1.13, -0.87, 1.0])
+def test_copy_delay_is_measured(delay_ns):
+    x = make_copies(400, delay_ns = delay_ns)
+    assert copy_delay(x[:, :, 0], x[:, :, 1], 0.2) == pytest.approx(delay_ns, abs = 0.01)
+
+
+@pytest.mark.parametrize('delay_ns', [1.13, -0.87])
+def test_real_pair_labels_are_the_time_difference_of_the_members(delay_ns):
+    """Linear-ramp pulses (interpolated crossings exact at any sampling phase), the copy at a delay that is not
+    a whole number of samples: the label equals the difference of the members' crossing times in crop time,
+    so it is exact, not rounded to the sampling grid."""
+    rng = np.random.default_rng(0)
+    t = np.arange(200) * 0.2
+    t0 = rng.uniform(20, 30, 300)
+    x = [np.clip((t[None, :] - t0[:, None] - d) / 2.0, 0, 1) for d in (0.0, delay_ns)]
+    np.random.seed(0)
+    before, after = 4, 12
+    _, edges = crop_pulses(x[0], 0.1, before, after)
+    pairs, labels = real_pairs(x[0], x[1], edges, before, after, 0.2, max_delay = 1.0, delay_ns = delay_ns)
+    assert pairs.shape == (300, 16, 2) and labels.shape == (300,)
+    times = [0.2 * threshold_crossing(pairs[:, :, k], 0.1) for k in (0, 1)]
+    np.testing.assert_allclose(times[0] - times[1], labels, atol = 1e-4)
+    assert len(np.unique(np.round(labels, 4))) > 5            # the random whole-sample delays are there
+
+
+def test_real_pairs_with_the_copy_delay_alone_match_the_timed_crop():
+    """A copy delayed by whole samples and no random delays: both members are the same crop, label 0."""
+    np.random.seed(0)
+    x = make_copies(50, delay_ns = 0.6, noise = 0.0)             # 3 samples
+    _, edges = crop_pulses(x[:, :, 0], 0.1, 8, 5)
+    pairs, labels = real_pairs(x[:, :, 0], x[:, :, 1], edges, 8, 5, 0.2, max_delay = 0.0, delay_ns = 0.6)
+    np.testing.assert_allclose(pairs[:, :, 0], pairs[:, :, 1], atol = 1e-5)
+    np.testing.assert_allclose(labels, 0, atol = 1e-6)

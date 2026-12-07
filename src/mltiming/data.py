@@ -3,6 +3,10 @@
 A file holds one detector, shape (N, M), or several recorded together, shape (N, M, C): N events of
 M samples, C channels. Everything downstream works on one detector at a time, (N, M); a coincidence
 is two detectors whose rows are the same events.
+
+For real-pair training each detector is recorded twice (its signal split, e.g. with a cable delay):
+its channels come in pairs, the timed channel then its copy, and a detector is (N, M, 2). An (N, M, 4)
+file holds two such detectors, channels (0, 1) and (2, 3) by default.
 """
 import os
 import warnings
@@ -47,22 +51,40 @@ def select_channel(data, channel = None):
 @dataclass
 class Detector:
     label: str          # 'ch{k}' for channel k of a multi-channel file, the file name for a one-detector file
-    pulses: np.ndarray  # (N, M)
+    pulses: np.ndarray  # (N, M); for real pairs (N, M, 2): the timed channel, then its copy
 
 
-def load_detectors(paths, channels = None):
+def load_detectors(paths, channels = None, pairs = 'virtual'):
     """
-    The detectors in one or more pulse files, in order: a (N, M) file is one detector; a (N, M, C)
-    file gives its channels `channels` (all of them if None).
+    The detectors in one or more pulse files, in order.
 
-    Labels: 'ch{k}' for channel k of a multi-channel file ('{file}_ch{k}' if several files are
-    given), the file name without extension for a one-detector file.
+    Virtual pairs (one record per detector): a (N, M) file is one detector; a (N, M, C) file gives its
+    channels `channels` (all of them if None).
+    Real pairs (two records per detector, pairs = 'real'): a (N, M, C) file gives its channels
+    `channels` (all of them if None) read in pairs, timed channel then copy: (0, 1), (2, 3), ... by
+    default; e.g. channels [1, 0] times on channel 1 with channel 0 as its copy. A (N, M, 2) file
+    with the default channels is one detector.
+
+    Labels: 'ch{k}' for (timed) channel k of a multi-channel file ('{file}_ch{k}' if several files
+    are given), the file name without extension for a one-detector file.
     """
     paths = [paths] if isinstance(paths, (str, os.PathLike)) else list(paths)
     detectors = []
     for path in paths:
         data = as_channels(load_array(path))
         stem = os.path.splitext(os.path.basename(path))[0]
+        if pairs == 'real':
+            chans = list(range(data.shape[2]) if channels is None else channels)
+            if data.shape[2] < 2 or len(chans) % 2:
+                raise ValueError(f"{path}: real pairs need two channels per detector (timed, copy); the file has "
+                                 f"{data.shape[2]} channel(s), channels {chans}.")
+            for k in chans:
+                select_channel(data, k)                                   # range check
+            for t, c in zip(chans[::2], chans[1::2]):
+                one = data.shape[2] == 2 and channels is None
+                label = stem if one else (f'ch{t}' if len(paths) == 1 else f'{stem}_ch{t}')
+                detectors.append(Detector(label, data[:, :, [t, c]]))
+            continue
         if data.shape[2] == 1:
             detectors.append(Detector(stem, data[:, :, 0]))
             continue
@@ -81,6 +103,10 @@ def check_pulses(pulses, name = 'pulses', n_check = 2000):
     (the crop threshold is a fraction of it). Raises ValueError on non-finite values; warns if the
     pulses look negative or not normalised.
     """
+    if np.ndim(pulses) == 3:                     # real pairs: each record on its own
+        for k in range(np.shape(pulses)[2]):
+            check_pulses(pulses[:, :, k], f'{name}, record {k}', n_check)
+        return
     x = np.asarray(pulses[:n_check], dtype = np.float64)
     if not np.all(np.isfinite(x)):
         raise ValueError(f"{name}: non-finite values (NaN or inf) in the pulses.")

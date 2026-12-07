@@ -1,7 +1,8 @@
-"""Pulse preprocessing: peak normalisation, threshold crossing, cropping, virtual pairs and moments.
+"""Pulse preprocessing: peak normalisation, threshold crossing, cropping, virtual and real pairs, moments.
 
 Pulses are arrays of shape (N, M): N events of M samples, positive, baseline-subtracted and
-normalised to their maximum (see `normalize_by_max`).
+normalised to their maximum (see `normalize_by_max`). Real pairs need a second record of the same
+pulses (a copy, e.g. through a cable delay), also (N, M), row i the same event.
 """
 import numpy as np
 
@@ -123,6 +124,50 @@ def virtual_pairs(pulses, edges, before, after, time_step, max_delay = 1.0):
     labels = ((shifts[:, 0] - shifts[:, 1]) * time_step).astype(np.float32)
     return pairs, labels
 
+
+
+COPY_DELAY_LEVEL = 0.2    # the copy delay is measured at this fraction of the maximum
+
+
+def copy_delay(pulses, copies, time_step, level = COPY_DELAY_LEVEL):
+    """
+    Delay of a detector's copy after its timed channel (ns, either sign): the median over events of the
+    difference of their `level` crossings (anchor rule), copy minus timed. pulses, copies: (N, M), row i
+    the same event.
+    """
+    d = threshold_crossing(copies, level) - threshold_crossing(pulses, level)
+    d = d[np.isfinite(d)]
+    if len(d) == 0:
+        raise ValueError(f'No event crosses {100 * level:g} % on both channels: are the copies the same pulses?')
+    return float(np.median(d)) * time_step
+
+
+def real_pairs(pulses, copies, edges, before, after, time_step, max_delay = 1.0, delay_ns = 0.0):
+    """
+    Real pairs for pairwise training: member 0 cut from the timed record, member 1 from its copy (the same
+    pulse recorded again, with its own electronic noise, `delay_ns` later; either sign). Each member is
+    further delayed by its own random whole number of samples, exactly as in `virtual_pairs`.
+
+    Both members are cut with the crop of `crop_pulses` at the timed pulse's edge sample, member 1 offset by
+    the copy delay rounded to whole samples, so both see the edge where a virtual pair would. The label is
+    the time difference of the two members in crop time: (s0 - s1 + offset) * time_step - delay_ns, which is
+    exact whatever the delay (whole samples or not). Samples outside the record are 0. Draws from numpy's
+    global random state (seeded by `training.set_seed`).
+
+    pulses, copies: full waveforms (N, M); edges: edge sample of each timed pulse (N,), from crop_pulses.
+    Returns pairs (N, before + after, 2) float32 and labels (N,) float32.
+    """
+    rec = np.stack([np.asarray(pulses, dtype = np.float32), np.asarray(copies, dtype = np.float32)], axis = 2)
+    n, m, _ = rec.shape
+    offset = int(round(delay_ns / time_step))
+    shifts = np.rint(np.random.uniform(0, max_delay, size = (n, 2)) / time_step).astype(np.int64)
+    starts = np.asarray(edges, dtype = np.int64)[:, None] - before + np.array([0, offset])[None, :]
+    pos = starts[:, None, :] + np.arange(before + after)[None, :, None] - shifts[:, None, :]
+    inside = (pos >= 0) & (pos < m)
+    pairs = rec[np.arange(n)[:, None, None], np.clip(pos, 0, m - 1), np.arange(2)[None, None, :]]
+    pairs = np.where(inside, pairs, 0).astype(np.float32)
+    labels = ((shifts[:, 0] - shifts[:, 1] + offset) * time_step - delay_ns).astype(np.float32)
+    return pairs, labels
 
 # Window rules: the crop and the virtual-pair delays measured on each detector's own training singles.
 NOISE_SIGMAS = 3          # a pulse "leaves the noise" where its edge reaches this many baseline sd
