@@ -12,9 +12,10 @@ import torch
 
 from . import __version__
 from .config import Config, check_pairs, require_time_step
+from .data import check_pulses
 from .models import CNN_MIN_POINTS, build_model, count_parameters
 from .preprocessing import (COPY_DELAY_LEVELS, apply_normalization, copy_delay, crop_pulses, moments, normalize,
-                            real_pairs, virtual_pairs, window_from_singles)
+                            real_pairs, threshold_crossing, virtual_pairs, window_from_singles)
 
 # Real pairs: checks of the given copy delay against the data
 COPY_DELAY_TOLERANCE_NS = 0.05   # warn if the given delay and the one measured (median over COPY_DELAY_LEVELS) differ more
@@ -176,6 +177,10 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
         if not real and np.ndim(x) != 2:
             raise ValueError(f'Virtual pairs need one record per detector, (N, M). The {split} pulses have shape '
                              f'{np.shape(x)}: pick one channel, or set pairs to real for (N, M, 2) copies.')
+    check_pulses(train_pulses, f'{name} (training)')
+    check_pulses(val_pulses, f'{name} (validation)')
+    train_pulses = _crossing(train_pulses, real, cfg.threshold, f'{name} (training)')
+    val_pulses = _crossing(val_pulses, real, cfg.threshold, f'{name} (validation)')
     timed, timed_val = (train_pulses[:, :, 0], val_pulses[:, :, 0]) if real else (train_pulses, val_pulses)
     set_seed(cfg.seed)
     # Crop and delays: measured on the (timed) training pulses unless set in the config
@@ -277,6 +282,24 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     print(f'{name}: validation MAE {np.mean(np.abs(error)):.4f} ns')
     _validation_figures(pred[:, 0] - pred[:, 1], y_val, os.path.join(figures_dir, name))
     return model, metadata, history
+
+
+MIN_CROSSING = 0.5   # train_model stops if fewer than this share of the pulses cross the threshold
+
+
+def _crossing(pulses, real, threshold, name):
+    """The pulses whose (timed) record crosses `threshold` on a rising edge; the others (no pulse, pile-up, a
+    clipped record) are left out with a message. ValueError if fewer than MIN_CROSSING of them cross."""
+    timed = pulses[:, :, 0] if real else pulses
+    ok = np.isfinite(threshold_crossing(np.asarray(timed), threshold))
+    if ok.mean() < MIN_CROSSING:
+        raise ValueError(f'{name}: only {ok.sum()} of {len(ok)} pulses cross the threshold {threshold} on a rising '
+                         'edge. Are they positive, baseline-subtracted and normalised to their maximum?')
+    if not ok.all():
+        print(f'{name}: {(~ok).sum()} of {len(ok)} pulses never cross the threshold {threshold} on a rising edge; '
+              'left out', flush = True)
+        return pulses[ok]
+    return pulses
 
 
 def _copy_delay(value):

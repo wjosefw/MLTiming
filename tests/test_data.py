@@ -45,8 +45,10 @@ def test_select_channel():
 def test_check_pulses():
     good = make_pulses(50)
     check_pulses(good)                                   # no warning
-    with pytest.warns(UserWarning, match = 'negative'):
+    with pytest.raises(ValueError, match = 'negative'):
         check_pulses(-good)
+    with pytest.raises(ValueError, match = 'no pulses'):
+        check_pulses(good[:0])
     with pytest.warns(UserWarning, match = 'normalised'):
         check_pulses(500 * good)
     bad = good.copy()

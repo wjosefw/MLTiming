@@ -38,6 +38,12 @@ def test_coincidence_resolution_rejects_a_spike():
         coincidence_resolution(tof)
 
 
+def test_coincidence_resolution_ignores_missing_times():
+    tof = np.random.default_rng(4).normal(0.5, 0.1, 20000)
+    with_nan = np.concatenate([tof, [np.nan] * 50])
+    assert coincidence_resolution(with_nan)[1].fwhm == coincidence_resolution(tof)[1].fwhm
+
+
 def test_leading_edge_time_in_ns():
     p = np.clip((np.arange(40) - 10) / 10, 0, 1)
     assert leading_edge_time(p, time_step = 0.2, threshold = 0.1) == pytest.approx(11 * 0.2)

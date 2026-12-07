@@ -132,3 +132,26 @@ def test_pairs_and_pulse_shapes_must_match(tmp_path):
         train_model(make_copies(100), make_copies(50, seed = 1), Config(time_step = 0.2, epochs = 1), **kw)
     with pytest.raises(ValueError, match = 'virtual'):
         train_model(make_pulses(100), make_pulses(50, seed = 1), Config(time_step = 0.2, epochs = 1, pairs = 'cable'), **kw)
+
+
+def test_pulses_without_a_crossing(tmp_path, capsys):
+    """Training leaves out pulses that never cross the threshold (and stops if most don't); inference gives them NaN."""
+    train = make_pulses(300, seed = 1)
+    train[:5] = 0.001 * np.random.default_rng(0).standard_normal((5, train.shape[1]))     # no pulse in 5 records
+    model, metadata, _ = train_model(train, make_pulses(100, seed = 2), Config(time_step = 0.2, epochs = 1), name = 'm',
+                                     output_dir = str(tmp_path), figures_dir = str(tmp_path), device = torch.device('cpu'))
+    assert '5 of 300 pulses never cross' in capsys.readouterr().out
+    with pytest.raises(ValueError, match = 'only 100 of 300 pulses cross'):
+        train_model(np.concatenate([make_pulses(100), np.zeros_like(train[:200])]), make_pulses(100, seed = 2),
+                    Config(time_step = 0.2, epochs = 1), name = 'm', output_dir = str(tmp_path), figures_dir = str(tmp_path))
+    with pytest.raises(ValueError, match = 'negative'):
+        train_model(-make_pulses(100), make_pulses(100, seed = 2), Config(time_step = 0.2, epochs = 1))
+    with pytest.raises(ValueError, match = 'no pulses'):
+        train_model(make_pulses(100), make_pulses(100)[:0], Config(time_step = 0.2, epochs = 1))
+    test = make_pulses(50, seed = 3)
+    test[7] = 0.0
+    with pytest.warns(UserWarning, match = '1 of 50 pulses never cross'):
+        times = predict((model, metadata), test)
+    assert np.isnan(times[7]) and np.isfinite(np.delete(times, 7)).all()
+    np.testing.assert_allclose(np.delete(times, 7), predict((model, metadata), np.delete(test, 7, axis = 0)))
+

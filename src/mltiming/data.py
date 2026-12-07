@@ -122,21 +122,24 @@ def load_detectors(paths, channels = None, pairs = 'virtual'):
 
 def check_pulses(pulses, name = 'pulses', n_check = 2000):
     """
-    Check that pulses look as MLTiming expects: finite, positive and normalised to their maximum
-    (the crop threshold is a fraction of it). Raises ValueError on non-finite values; warns if the
-    pulses look negative or not normalised.
+    Check that pulses look as MLTiming expects: some pulses, finite, positive and normalised to their
+    maximum (the crop threshold is a fraction of it). Raises ValueError if there are none, on non-finite
+    values, or if the pulses look negative (flip their sign first); warns if they look not normalised.
     """
     if np.ndim(pulses) == 3:                     # real pairs: each record on its own
         for k in range(np.shape(pulses)[2]):
             check_pulses(pulses[:, :, k], f'{name}, record {k}', n_check)
         return
+    if len(pulses) == 0:
+        raise ValueError(f"{name}: no pulses (an empty array).")
     x = np.asarray(pulses[:n_check], dtype = np.float64)
     if not np.all(np.isfinite(x)):
         raise ValueError(f"{name}: non-finite values (NaN or inf) in the pulses.")
     peak, low = np.median(x.max(axis = 1)), np.median(x.min(axis = 1))
     if -low > peak:
-        warnings.warn(f"{name}: the pulses look negative (median minimum {low:.3g}, maximum {peak:.3g}). "
-                      "MLTiming expects positive pulses: flip their sign.")
+        raise ValueError(f"{name}: the pulses look negative (median minimum {low:.3g}, maximum {peak:.3g}). "
+                         "MLTiming expects positive, baseline-subtracted pulses normalised to their maximum: "
+                         "flip their sign (and subtract the baseline) first.")
     elif not 0.8 < peak < 1.25:
         warnings.warn(f"{name}: the pulses do not look normalised to their maximum (median maximum {peak:.3g}). "
                       "Normalise them first, e.g. with mltiming.preprocessing.normalize_by_max.")

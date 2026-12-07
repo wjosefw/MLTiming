@@ -1,13 +1,14 @@
 """Timestamps from a trained checkpoint, and the coincidence time-of-flight of two detectors."""
 import json
 import os
+import warnings
 
 import numpy as np
 import torch
 
 from .data import same_time_step
 from .models import build_model
-from .preprocessing import crop_pulses
+from .preprocessing import crop_pulses, threshold_crossing
 from .training import model_features
 
 
@@ -49,11 +50,21 @@ def predict(checkpoint, pulses, device = 'cpu', batch_size = 65536, time_step = 
     Timestamps (ns from the first sample, up to a constant of the model) of one detector's pulses
     (N, M), max-normalised as in training. checkpoint: a path, or the (model, metadata) of
     load_checkpoint. time_step: the sampling step of the pulses (ns); if given, checked against the
-    model's (ValueError if they differ). Returns (N,).
+    model's (ValueError if they differ). Returns (N,); NaN (with a warning) for pulses that never cross the
+    model's threshold.
     """
     model, metadata = load_checkpoint(checkpoint, device) if isinstance(checkpoint, (str, os.PathLike)) else checkpoint
     if time_step is not None:
         check_time_step(metadata, time_step)
+    pulses = np.asarray(pulses)
+    ok = np.isfinite(threshold_crossing(pulses, metadata['crossing_threshold']))
+    if not ok.all():
+        warnings.warn(f"{(~ok).sum()} of {len(ok)} pulses never cross the threshold {metadata['crossing_threshold']} "
+                      'on a rising edge (no pulse, pile-up, a clipped record): their timestamps are NaN.')
+        times = np.full(len(pulses), np.nan)
+        if ok.any():
+            times[ok] = predict((model, metadata), pulses[ok], device, batch_size)
+        return times
     crops, edge = crop_pulses(pulses, metadata['crossing_threshold'], metadata['before_samples'], metadata['after_samples'])
     features = np.asarray(model_features(crops, metadata), dtype = np.float32)
     out = []

@@ -112,7 +112,8 @@ MIN_INSIDE = 0.5   # a fit is the CTR only if this share of the events is within
 
 def coincidence_resolution(tof, nbins = 51, range = None):
     """
-    Coincidence time resolution of a TOF distribution (ns): centred on its median first (real
+    Coincidence time resolution of a TOF distribution (ns; non-finite entries, events without a timestamp,
+    are ignored): centred on its median first (real
     detector pairs can be offset by far more than the CTR: cables, digitiser channels), then on the
     centroid of a Gaussian fit over median +- 6 ns (or the median of those events if that fit fails),
     then fitted over that centroid +- range.
@@ -129,6 +130,9 @@ def coincidence_resolution(tof, nbins = 51, range = None):
     (fit.fwhm is the CTR in ns). Raises RuntimeError if the fit fails or is not the peak.
     """
     tof = np.asarray(tof, dtype = float)
+    tof = tof[np.isfinite(tof)]                  # events without a timestamp (NaN) have no TOF
+    if len(tof) == 0:
+        raise RuntimeError('No finite time differences to fit.')
     median = np.median(tof)
     counts, edges = np.histogram(tof - median, bins = nbins, range = [-6, 6])
     coarse = fit_histogram(0.5 * (edges[1:] + edges[:-1]), counts)

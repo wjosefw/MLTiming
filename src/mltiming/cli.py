@@ -95,9 +95,6 @@ def train(args):
     else:
         print(f'No --val-data: the last {100 * args.val_fraction:.0f} % of each detector\'s events are used for validation')
         detectors, val_detectors = _split_validation(detectors, args.val_fraction)
-    for d, v in zip(detectors, val_detectors):
-        check_pulses(d.pulses, f'{d.label} (training)')
-        check_pulses(v.pulses, f'{d.label} (validation)')
 
     # Checkpoint names: --name as given for a single model; else <name or model type>_<detector> or _shared
     base = args.name or cfg.model_type
@@ -177,6 +174,9 @@ def infer(args):
         tof = t0 - t1
         plt.figure()
         print(f'{len(tof)} coincidences, {a.label} - {b.label}')
+        if not np.isfinite(tof).all():
+            print(f'{(~np.isfinite(tof)).sum()} of them without a timestamp on one detector (no threshold crossing): '
+                  'left out of the CTR')
         try:
             offset, fit = plot_coincidence(tof, nbins = args.nbins, label = f'TOF {a.label} - {b.label}')
             plt.xlabel(r'$\Delta t$ - offset (ns)')
@@ -236,7 +236,10 @@ def main(argv = None):
     p.set_defaults(func = infer)
 
     args = parser.parse_args(argv)
-    args.func(args)
+    try:
+        args.func(args)
+    except (ValueError, KeyError, FileNotFoundError) as e:      # a problem with the input: its message, no traceback
+        raise SystemExit(f'mltiming {args.command}: error: {e}')
 
 
 if __name__ == '__main__':

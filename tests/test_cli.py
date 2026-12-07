@@ -136,3 +136,22 @@ def test_npz_files_record_the_time_step(coincidence_files, tmp_path):
         main(['train', '--time-step', '0.4', '--data', files['train'], '--val-data', files['val'], '--epochs', '1',
               '--output-dir', str(out)])
 
+
+def test_input_errors_are_one_line_messages(coincidence_files, tmp_path, capsys):
+    """Bad input stops with a message, not a traceback; an event without a pulse is left out of the CTR."""
+    neg = str(tmp_path / 'neg.npy')
+    np.save(neg, -np.load(coincidence_files['train']))
+    with pytest.raises(SystemExit, match = 'mltiming train: error: .*negative'):
+        main(['train', '--time-step', '0.2', '--data', neg, '--epochs', '1', '--output-dir', str(tmp_path)])
+    out = tmp_path / 'models'
+    run_train({s: [coincidence_files[s]] for s in ('train', 'val')}, out)
+    test = np.load(coincidence_files['test'])
+    test[3, :, 1] = 0.0                                  # no pulse on one detector in event 3
+    path = str(tmp_path / 'test.npy')
+    np.save(path, test)
+    with pytest.warns(UserWarning, match = 'never cross'):
+        main(['infer', '--time-step', '0.2', '--checkpoint', str(out / 'CNN_ch0'), str(out / 'CNN_ch1'),
+              '--data', path, '--output', str(tmp_path / 't.txt')])
+    assert '1 of them without a timestamp' in capsys.readouterr().out
+    assert np.isnan(np.loadtxt(tmp_path / 't.txt')[3, 1])
+
