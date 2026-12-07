@@ -9,6 +9,8 @@ import numpy as np
 from .config import load_config, require_time_step
 from .data import check_pulses, file_time_step, load_detectors, same_time_step
 
+SUB_SAMPLE_CTR = 0.1   # infer warns when the CTR is below this fraction of the sampling step
+
 TRAIN_EXAMPLES = """
 examples:
   # one detector per file: one model each (default name: CNN_<file name>)
@@ -182,6 +184,10 @@ def infer(args):
             plt.xlabel(r'$\Delta t$ - offset (ns)')
             print(f'Offset (peak of the TOF distribution): {offset * 1000:.2f} ps')
             print(f'CTR (FWHM): {fit.fwhm * 1000:.2f} +/- {fit.fwhm_err * 1000:.2f} ps')
+            if fit.fwhm < SUB_SAMPLE_CTR * time_step:
+                print(f'Warning: a CTR below {SUB_SAMPLE_CTR:g} of the sampling step ({time_step:g} ns) usually means '
+                      'times locked to the sampling grid (e.g. an undertrained model timing every event at its edge '
+                      'sample), not a real resolution: check the TOF histogram.')
         except RuntimeError as e:          # no CTR: the timestamps are still saved, and their histogram
             print(f'No CTR: {e}')
             plt.hist(tof - np.median(tof), bins = args.nbins)

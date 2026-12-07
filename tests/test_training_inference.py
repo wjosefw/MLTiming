@@ -155,3 +155,21 @@ def test_pulses_without_a_crossing(tmp_path, capsys):
     assert np.isnan(times[7]) and np.isfinite(np.delete(times, 7)).all()
     np.testing.assert_allclose(np.delete(times, 7), predict((model, metadata), np.delete(test, 7, axis = 0)))
 
+
+def test_training_learns_sub_sample_timing(tmp_path):
+    """A short training must time below the sampling step: pulses jittered by 0.02 ns (a tenth of a sample), CTR of
+    perfect timing 67 ps. Trained (40 epochs, ~10 s on a CPU) the model matches the best LED (67.5 vs 68 ps); an
+    untrained one times every event at its edge sample, a near-zero 'CTR' (0.4 ps) that the lower bound rejects."""
+    from mltiming.analysis import coincidence_resolution
+    from mltiming.synthetic import make_coincidences
+    from mltiming.traditional import leading_edge_time
+    model, metadata, history = train_model(make_pulses(2000, seed = 1, onset = 2), make_pulses(500, seed = 2, onset = 2),
+                                           Config(time_step = 0.2, epochs = 40), name = 'm', output_dir = str(tmp_path),
+                                           figures_dir = str(tmp_path), device = torch.device('cpu'), log_every = 100)
+    assert history['val_loss'][-1] < 0.1 * history['val_loss'][0]
+    test = make_coincidences(4000, sigma_ns = 0.02, seed = 20, onset = 2)
+    led = min(coincidence_resolution(leading_edge_time(test[:, :, 0], 0.2, f) - leading_edge_time(test[:, :, 1], 0.2, f))[1].fwhm
+              for f in np.arange(0.02, 0.31, 0.01))
+    ctr = coincidence_resolution(time_of_flight((model, metadata), test[:, :, 0], test[:, :, 1])[2])[1].fwhm
+    assert 0.5 * led < ctr < 1.1 * led
+
