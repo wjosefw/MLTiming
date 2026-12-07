@@ -27,6 +27,18 @@ conda activate mltiming
 
 This installs the `mltiming` package and command. A GPU speeds up training but is not required. KAN models also need [efficient-kan](https://github.com/Blealtan/efficient-kan): `pip install -e ".[kan]"`.
 
+## Try it in one minute
+
+No data needed: synthetic coincidences of two detectors (0.2 ns sampling, 0.1 ns time jitter per detector, so perfect timing gives a CTR of 333 ps), with their time step recorded in the files:
+
+```bash
+python -m mltiming.synthetic example_data
+mltiming train --data example_data/coinc_train.npz --val-data example_data/coinc_val.npz --epochs 40
+mltiming infer --checkpoint Trained_Models/CNN_ch0 Trained_Models/CNN_ch1 --data example_data/coinc_test.npz
+```
+
+On a CPU training takes about 15 s per detector, and `infer` prints a CTR close to 333 ps (about 338 ps, as the best leading-edge threshold on the same events). Synthetic pulses all have the same shape, so the networks have little to learn beyond the leading edge; real detectors are where they gain (see the paper).
+
 ## Data
 
 Pulses are NumPy arrays (`.npy`, or `.npz` with the array under the key `data`):
@@ -151,7 +163,7 @@ mltiming infer --time-step 0.2 --checkpoint Trained_Models/CNN_ch0 Trained_Model
 
 | Path | Contents |
 |---|---|
-| [src/mltiming/](src/mltiming/) | the package: `preprocessing` (normalisation, crop, virtual and real pairs), `models`, `training`, `inference`, `analysis` (Gaussian fits, CTR), `traditional` (LED, CFD), `data` (loading, detectors), `config`, `cli` |
+| [src/mltiming/](src/mltiming/) | the package: `preprocessing` (normalisation, crop, virtual and real pairs), `models`, `training`, `inference`, `analysis` (Gaussian fits, CTR), `traditional` (LED, CFD), `data` (loading, detectors), `config`, `cli`, `synthetic` (example pulses) |
 | [configs/](configs/) | default training settings |
 | [notebooks/](notebooks/) | `quickstart`: training, timing and the LED / CFD comparison on the sample data |
 | [tests/](tests/) | `pytest`, on synthetic pulses |
