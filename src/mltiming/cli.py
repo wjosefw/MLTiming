@@ -7,7 +7,7 @@ from dataclasses import replace
 import numpy as np
 
 from .config import load_config, require_time_step
-from .data import check_pulses, load_detectors
+from .data import check_pulses, file_time_step, load_detectors, same_time_step
 
 TRAIN_EXAMPLES = """
 examples:
@@ -31,14 +31,14 @@ examples:
 INFER_EXAMPLES = """
 examples:
   # timestamps of one detector
-  mltiming infer --checkpoint Trained_Models/CNN_detA --data detA_test.npy
+  mltiming infer --time-step 0.2 --checkpoint Trained_Models/CNN_detA --data detA_test.npy
   # coincidence: one (N, M, 2) file or two event-aligned (N, M) files, one checkpoint per detector
-  mltiming infer --checkpoint Trained_Models/CNN_ch0 Trained_Models/CNN_ch1 --data coinc_test.npy
-  mltiming infer --checkpoint Trained_Models/CNN_detA Trained_Models/CNN_detB --data detA_test.npy detB_test.npy
+  mltiming infer --time-step 0.2 --checkpoint Trained_Models/CNN_ch0 Trained_Models/CNN_ch1 --data coinc_test.npy
+  mltiming infer --time-step 0.2 --checkpoint Trained_Models/CNN_detA Trained_Models/CNN_detB --data detA_test.npy detB_test.npy
   # coincidence with a shared model
-  mltiming infer --checkpoint Trained_Models/CNN_shared --data coinc_test.npy
+  mltiming infer --time-step 0.2 --checkpoint Trained_Models/CNN_shared --data coinc_test.npy
   # a model trained on real pairs times one channel, like any other: pick the timed channels of an (N, M, 4) file
-  mltiming infer --checkpoint Trained_Models/CNN_ch0 Trained_Models/CNN_ch2 --data coinc4_test.npy --channels 0 2
+  mltiming infer --time-step 0.2 --checkpoint Trained_Models/CNN_ch0 Trained_Models/CNN_ch2 --data coinc4_test.npy --channels 0 2
 """
 
 
@@ -56,6 +56,16 @@ def train(args):
     from .training import train_model
     cfg = load_config(args.config, model_type = args.model_type, epochs = args.epochs, seed = args.seed,
                       time_step = args.time_step)
+    try:
+        recorded = file_time_step(args.data + (args.val_data or []))
+    except ValueError as e:
+        raise SystemExit(str(e))
+    if recorded is not None:
+        if cfg.time_step is None:
+            cfg = replace(cfg, time_step = recorded)
+        elif not same_time_step(cfg.time_step, recorded):
+            raise SystemExit(f'The time step given ({cfg.time_step:g} ns) is not the one the data files record '
+                             f'({recorded:g} ns).')
     try:
         require_time_step(cfg)
     except ValueError as e:
@@ -104,6 +114,30 @@ def train(args):
                     figures_dir = args.figures_dir, detectors = [d.label])
 
 
+def _data_time_step(args, models):
+    """The data's sampling step, from the data files or --time-step; SystemExit if it is unknown, if the two
+    disagree, or if a checkpoint was trained at another step."""
+    from .inference import check_time_step
+    try:
+        recorded = file_time_step(args.data)
+    except ValueError as e:
+        raise SystemExit(str(e))
+    if recorded is not None and args.time_step is not None and not same_time_step(recorded, args.time_step):
+        raise SystemExit(f'--time-step {args.time_step:g} is not the time step the data files record ({recorded:g} ns).')
+    time_step = recorded if recorded is not None else args.time_step
+    trained = sorted({m[1]['time_step_ns'] for m in models})
+    if time_step is None:
+        raise SystemExit('The sampling step of the data is not known: give it with --time-step (ns), or record it in '
+                         f".npz data files as 'time_step'. The checkpoint(s) were trained at "
+                         f"{', '.join(f'{t:g}' for t in trained)} ns.")
+    for path, m in zip(args.checkpoint, models):
+        try:
+            check_time_step(m[1], time_step)
+        except ValueError as e:
+            raise SystemExit(f'{path}: {e}')
+    return time_step
+
+
 def infer(args):
     import matplotlib
     matplotlib.use('Agg')
@@ -122,11 +156,12 @@ def infer(args):
         check_pulses(d.pulses, d.label)
     models = [load_checkpoint(c) for c in args.checkpoint]
     models = models * len(detectors) if len(models) == 1 else models
+    time_step = _data_time_step(args, models)
     figure = os.path.splitext(args.output)[0] + '.png'
     os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok = True)
 
     if len(detectors) == 1:
-        times = predict(models[0], detectors[0].pulses)
+        times = predict(models[0], detectors[0].pulses, time_step = time_step)
         print(f'{detectors[0].label}: {len(times)} events')
         np.savetxt(args.output, times, fmt = '%.6f', header = f't_{detectors[0].label} (ns)')
         plt.figure()
@@ -138,7 +173,7 @@ def infer(args):
         if len(a.pulses) != len(b.pulses):
             raise SystemExit(f"{a.label} and {b.label} have different numbers of events ({len(a.pulses)} and "
                              f"{len(b.pulses)}): coincidence needs row i of both to be the same event.")
-        t0, t1 = predict(models[0], a.pulses), predict(models[1], b.pulses)
+        t0, t1 = predict(models[0], a.pulses, time_step = time_step), predict(models[1], b.pulses, time_step = time_step)
         tof = t0 - t1
         plt.figure()
         print(f'{len(tof)} coincidences, {a.label} - {b.label}')
@@ -194,6 +229,9 @@ def main(argv = None):
     p.add_argument('--channels', nargs = '+', type = int, help = 'channels of an (N, M, C) file (one, or two for a coincidence)')
     p.add_argument('--output', default = 'predictions/timing.txt',
                    help = 'text file of the timestamps (and TOF); the histogram goes next to it as .png')
+    p.add_argument('--time-step', type = float,
+                   help = 'sampling step of the data in ns (required unless the .npz data files record it); it must '
+                          'be the step the checkpoints were trained at')
     p.add_argument('--nbins', type = int, default = 51, help = 'histogram bins')
     p.set_defaults(func = infer)
 

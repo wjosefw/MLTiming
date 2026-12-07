@@ -5,6 +5,7 @@ import os
 import numpy as np
 import torch
 
+from .data import same_time_step
 from .models import build_model
 from .preprocessing import crop_pulses
 from .training import model_features
@@ -34,13 +35,25 @@ def load_checkpoint(path, device = 'cpu'):
     return model, metadata
 
 
-def predict(checkpoint, pulses, device = 'cpu', batch_size = 65536):
+def check_time_step(metadata, time_step):
+    """ValueError unless the data's sampling step `time_step` (ns) is the one the model was trained at: a model
+    applied to data sampled at another rate reads the wrong samples and returns wrong times, with no other sign."""
+    trained = metadata['time_step_ns']
+    if not same_time_step(trained, time_step):
+        raise ValueError(f'The data are sampled at {time_step:g} ns, the model was trained at {trained:g} ns: '
+                         'a model only times data sampled at its own time step.')
+
+
+def predict(checkpoint, pulses, device = 'cpu', batch_size = 65536, time_step = None):
     """
     Timestamps (ns from the first sample, up to a constant of the model) of one detector's pulses
     (N, M), max-normalised as in training. checkpoint: a path, or the (model, metadata) of
-    load_checkpoint. Returns (N,).
+    load_checkpoint. time_step: the sampling step of the pulses (ns); if given, checked against the
+    model's (ValueError if they differ). Returns (N,).
     """
     model, metadata = load_checkpoint(checkpoint, device) if isinstance(checkpoint, (str, os.PathLike)) else checkpoint
+    if time_step is not None:
+        check_time_step(metadata, time_step)
     crops, edge = crop_pulses(pulses, metadata['crossing_threshold'], metadata['before_samples'], metadata['after_samples'])
     features = np.asarray(model_features(crops, metadata), dtype = np.float32)
     out = []
@@ -51,10 +64,10 @@ def predict(checkpoint, pulses, device = 'cpu', batch_size = 65536):
     return np.concatenate(out).astype(np.float64) + metadata['time_step_ns'] * edge
 
 
-def time_of_flight(checkpoints, pulses_0, pulses_1, device = 'cpu'):
+def time_of_flight(checkpoints, pulses_0, pulses_1, device = 'cpu', time_step = None):
     """
     Coincidence time differences t0 - t1 (ns) of two detectors whose rows are the same events.
-    checkpoints: one checkpoint (a model shared by both detectors) or one per detector.
+    checkpoints: one checkpoint (a model shared by both detectors) or one per detector. time_step: as predict.
     Returns (t0, t1, tof).
     """
     if len(pulses_0) != len(pulses_1):
@@ -66,6 +79,6 @@ def time_of_flight(checkpoints, pulses_0, pulses_1, device = 'cpu'):
         checkpoints = checkpoints * 2
     if len(checkpoints) != 2:
         raise ValueError(f"Give one checkpoint (shared) or two (one per detector), got {len(checkpoints)}.")
-    t0 = predict(checkpoints[0], pulses_0, device = device)
-    t1 = predict(checkpoints[1], pulses_1, device = device)
+    t0 = predict(checkpoints[0], pulses_0, device = device, time_step = time_step)
+    t1 = predict(checkpoints[1], pulses_1, device = device, time_step = time_step)
     return t0, t1, t0 - t1

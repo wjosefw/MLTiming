@@ -36,7 +36,7 @@ Pulses are NumPy arrays (`.npy`, or `.npz` with the array under the key `data`):
 
 For training on *real pairs* (see [Virtual or real pairs](#virtual-or-real-pairs)) each detector is recorded twice, its signal split into two channels: the timed channel and its copy. Their channels come in pairs: an `(N, M, 4)` file holds two detectors, channels (0, 1) and (2, 3) by default, and an `(N, M, 2)` file can hold one.
 
-Each pulse must be **positive, baseline-subtracted and normalised to its maximum**: the crop is placed at a fixed fraction (10 %) of the maximum. `mltiming.preprocessing.normalize_by_max` does the normalisation (the maximum is the vertex of a parabola fitted around the highest sample), and the commands warn if the pulses do not look normalised. The sampling step is required: `--time-step` (ns) or `time_step` in the config.
+Each pulse must be **positive, baseline-subtracted and normalised to its maximum**: the crop is placed at a fixed fraction (10 %) of the maximum. `mltiming.preprocessing.normalize_by_max` does the normalisation (the maximum is the vertex of a parabola fitted around the highest sample), and the commands warn if the pulses do not look normalised. The sampling step is required, for training and for timing: `--time-step` (ns), `time_step` in the config, or recorded in the data (a `.npz` file with a scalar `time_step` beside `data`, e.g. `np.savez('detA_train.npz', data = pulses, time_step = 0.2)`; then no flag is needed). A model only times data sampled at the step it was trained at: `mltiming infer` refuses any other.
 
 Training uses singles only, so the training files of different detectors need not hold the same events. Measuring a coincidence time resolution (CTR) needs test data where row *i* of both detectors is the same event: one `(N, M, 2)` file, or two `(N, M)` files with the same N.
 
@@ -70,14 +70,14 @@ Without `--val-data`, the last 25 % of each detector's events are held out for v
 
 ```bash
 # Timestamps of one detector
-mltiming infer --checkpoint Trained_Models/CNN_detA --data detA_test.npy
+mltiming infer --time-step 0.2 --checkpoint Trained_Models/CNN_detA --data detA_test.npy
 
 # Coincidence: one (N, M, 2) file, or two event-aligned (N, M) files; one checkpoint per detector
-mltiming infer --checkpoint Trained_Models/CNN_ch0 Trained_Models/CNN_ch1 --data coinc_test.npy
-mltiming infer --checkpoint Trained_Models/CNN_detA Trained_Models/CNN_detB --data detA_test.npy detB_test.npy
+mltiming infer --time-step 0.2 --checkpoint Trained_Models/CNN_ch0 Trained_Models/CNN_ch1 --data coinc_test.npy
+mltiming infer --time-step 0.2 --checkpoint Trained_Models/CNN_detA Trained_Models/CNN_detB --data detA_test.npy detB_test.npy
 
 # Coincidence with a shared model: one checkpoint for both
-mltiming infer --checkpoint Trained_Models/CNN_shared --data coinc_test.npy
+mltiming infer --time-step 0.2 --checkpoint Trained_Models/CNN_shared --data coinc_test.npy
 ```
 
 For a coincidence, the command prints the CTR (FWHM of a Gaussian fit to the TOF distribution, over the peak ± 2.5 FWHM) and the offset between the detectors, and writes `t0 t1 tof` per event (ns) to `predictions/timing.txt` (`--output`) with the histogram next to it. The timestamps are in ns from the first sample, up to a constant of each model: only differences between detectors are meaningful. For files with more than two channels, choose the pair with `--channels` (for an `(N, M, 4)` real-pair file, the timed channels: `--channels 0 2`). A model trained on real pairs times one channel like any other.
@@ -106,10 +106,11 @@ from mltiming.analysis import coincidence_resolution
 train = load_detectors('coinc_train.npy')            # [Detector('ch0', (N, M)), Detector('ch1', (N, M))]
 val = load_detectors('coinc_val.npy')
 for d, v in zip(train, val):
-    train_model(d.pulses, v.pulses, Config(epochs = 500), name = f'CNN_{d.label}', detectors = [d.label])
+    train_model(d.pulses, v.pulses, Config(time_step = 0.2, epochs = 500), name = f'CNN_{d.label}', detectors = [d.label])
 
 test = load_detectors('coinc_test.npy')
-t0, t1, tof = time_of_flight(['Trained_Models/CNN_ch0', 'Trained_Models/CNN_ch1'], test[0].pulses, test[1].pulses)
+t0, t1, tof = time_of_flight(['Trained_Models/CNN_ch0', 'Trained_Models/CNN_ch1'], test[0].pulses, test[1].pulses,
+                             time_step = 0.2)   # checked against the models' time step
 offset, fit = coincidence_resolution(tof)
 print(f'CTR {1000 * fit.fwhm:.1f} ps')
 ```
@@ -143,7 +144,7 @@ The sample data is a coincidence measurement of a <sup>22</sup>Na source between
 
 ```bash
 mltiming train --time-step 0.2 --data sample_data/sample_data_pos0_train.npy --val-data sample_data/sample_data_pos0_val.npy
-mltiming infer --checkpoint Trained_Models/CNN_ch0 Trained_Models/CNN_ch1 --data sample_data/sample_data_pos0_test.npy
+mltiming infer --time-step 0.2 --checkpoint Trained_Models/CNN_ch0 Trained_Models/CNN_ch1 --data sample_data/sample_data_pos0_test.npy
 ```
 
 ## Repository layout

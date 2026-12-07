@@ -7,6 +7,9 @@ is two detectors whose rows are the same events.
 For real-pair training each detector is recorded twice (its signal split, e.g. with a cable delay):
 its channels come in pairs, the timed channel then its copy, and a detector is (N, M, 2). An (N, M, 4)
 file holds two such detectors, channels (0, 1) and (2, 3) by default.
+
+A .npz file may also record its sampling step (ns) as a scalar `time_step` beside `data`: training then needs no
+time step in the config, and inference checks it against the checkpoint.
 """
 import os
 import warnings
@@ -23,6 +26,26 @@ def load_array(path, key = 'data'):
                 raise KeyError(f"{path} has no array '{key}' (it has: {', '.join(f.files)}).")
             return f[key]
     return np.load(path)
+
+
+def file_time_step(paths):
+    """The sampling step (ns) the pulse files record: a scalar `time_step` in a .npz file, beside its `data`. None if
+    none of them records one; ValueError if they disagree (files sampled at different rates)."""
+    paths = [paths] if isinstance(paths, (str, os.PathLike)) else list(paths)
+    steps = {}
+    for path in paths:
+        if str(path).endswith('.npz'):
+            with np.load(path) as f:
+                if 'time_step' in f:
+                    steps[str(path)] = float(f['time_step'])
+    if len(set(steps.values())) > 1:
+        raise ValueError('The pulse files record different time steps: '
+                         + ', '.join(f'{p}: {v:g} ns' for p, v in steps.items()))
+    return next(iter(steps.values()), None)
+
+
+def same_time_step(a, b):
+    return abs(a - b) <= 1e-6 * max(abs(a), abs(b))
 
 
 def as_channels(data):

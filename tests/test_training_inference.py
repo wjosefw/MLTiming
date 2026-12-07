@@ -72,6 +72,11 @@ def test_time_of_flight_with_shared_and_separate_checkpoints(tmp_path):
     np.testing.assert_allclose(tof, tof2)
     with pytest.raises(ValueError, match = 'numbers of events'):
         time_of_flight(loaded, a, b[:10])
+    np.testing.assert_allclose(time_of_flight(loaded, a, b, time_step = 0.2)[2], tof)
+    with pytest.raises(ValueError, match = 'trained at 0.2 ns'):
+        time_of_flight(loaded, a, b, time_step = 0.4)
+    with pytest.raises(ValueError, match = 'trained at 0.2 ns'):
+        predict(loaded, a[:, ::2], time_step = 0.4)
 
 
 def test_window_is_measured_unless_set(tmp_path):
