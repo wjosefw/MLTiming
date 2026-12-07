@@ -2,6 +2,7 @@
 import argparse
 import os
 import sys
+from dataclasses import replace
 
 import numpy as np
 
@@ -19,10 +20,12 @@ examples:
   mltiming train --data coinc_train.npy --val-data coinc_val.npy --shared
   mltiming train --data detA_train.npy detB_train.npy --val-data detA_val.npy detB_val.npy --shared
   # real pairs: each detector recorded twice (split signal, e.g. a cable delay), (N, M, 4) file with
-  # channels (0, 1) for one detector and (2, 3) for the other (timed channel, then copy); copy delay measured
-  mltiming train --data coinc4_train.npy --val-data coinc4_val.npy --pairs real
-  # time on channel 1 with channel 0 as its copy, and give the copy delay instead of measuring it
-  mltiming train --data coinc4_train.npy --val-data coinc4_val.npy --pairs real --channels 1 0 --copy-delay -1.02
+  # channels (0, 1) for one detector and (2, 3) for the other (timed channel, then copy); in real.yaml:
+  #   pairs: real
+  #   copy_delay_ns: [1.0, 1.0]     # copy after timed channel, ns, one per detector
+  mltiming train --data coinc4_train.npy --val-data coinc4_val.npy --config real.yaml
+  # time on channel 1 with channel 0 as its copy (the copy then comes first: a negative delay)
+  mltiming train --data coinc4_train.npy --val-data coinc4_val.npy --config real.yaml --channels 1 0
 """
 
 INFER_EXAMPLES = """
@@ -52,11 +55,22 @@ def _split_validation(detectors, fraction):
 def train(args):
     from .training import train_model
     cfg = load_config(args.config, model_type = args.model_type, epochs = args.epochs, seed = args.seed,
-                      time_step = args.time_step, pairs = args.pairs, copy_delay_ns = args.copy_delay)
+                      time_step = args.time_step)
     if args.shared and cfg.pairs == 'real':
         raise SystemExit('A shared model with real pairs is not supported yet (each detector has its own copy delay): '
                          'train one model per detector.')
     detectors = load_detectors(args.data, args.channels, cfg.pairs)
+    configs = [cfg] * len(detectors)
+    if cfg.pairs == 'real':
+        delays = cfg.copy_delay_ns
+        if delays is None:
+            raise SystemExit('Real pairs need copy_delay_ns in the config: the delay of the copy after the timed '
+                             'channel (ns, either sign), e.g. from the cable length; one value, or one per detector.')
+        delays = list(delays) if isinstance(delays, (list, tuple)) else [delays] * len(detectors)
+        if len(delays) != len(detectors):
+            raise SystemExit(f'copy_delay_ns has {len(delays)} values for {len(detectors)} detector(s) '
+                             f'({", ".join(d.label for d in detectors)}).')
+        configs = [replace(cfg, copy_delay_ns = v) for v in delays]
     if args.val_data:
         val_detectors = load_detectors(args.val_data, args.channels, cfg.pairs)
         if [d.label for d in val_detectors] != [d.label for d in detectors]:
@@ -80,9 +94,9 @@ def train(args):
                     cfg, name = args.name or f'{base}_shared', output_dir = args.output_dir,
                     figures_dir = args.figures_dir, detectors = labels)
         return
-    for d, v in zip(detectors, val_detectors):
+    for d, v, c in zip(detectors, val_detectors, configs):
         name = args.name if args.name and len(detectors) == 1 else f'{base}_{d.label}'
-        train_model(d.pulses, v.pulses, cfg, name = name, output_dir = args.output_dir,
+        train_model(d.pulses, v.pulses, c, name = name, output_dir = args.output_dir,
                     figures_dir = args.figures_dir, detectors = [d.label])
 
 
@@ -148,14 +162,8 @@ def main(argv = None):
     p.add_argument('--val-fraction', type = float, default = 0.25,
                    help = 'without --val-data, the last fraction of each detector\'s events held out (default 0.25)')
     p.add_argument('--channels', nargs = '+', type = int,
-                   help = 'channels of (N, M, C) files to train on (default: all); with --pairs real, read in pairs '
-                          '(timed channel, copy): default (0, 1), (2, 3), ...')
-    p.add_argument('--pairs', choices = ['virtual', 'real'],
-                   help = 'training pairs: virtual (one record per detector) or real (two: the timed channel and its '
-                          'copy, e.g. through a cable delay); overrides the config (default virtual)')
-    p.add_argument('--copy-delay', type = float,
-                   help = 'real pairs: fixed delay of the copy after the timed channel (ns, either sign); '
-                          'default: measured on the training pulses')
+                   help = 'channels of (N, M, C) files to train on (default: all); with real pairs (pairs: real in '
+                          'the config), read in pairs (timed channel, copy): default (0, 1), (2, 3), ...')
     p.add_argument('--shared', action = 'store_true', help = 'train one model on the pulses of every detector pooled')
     p.add_argument('--config', help = 'YAML file of settings (see configs/default.yaml)')
     p.add_argument('--model-type', choices = ['CNN', 'MLPWAVE', 'MLP', 'KAN'], help = 'overrides the config')

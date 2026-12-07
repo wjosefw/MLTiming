@@ -126,14 +126,15 @@ def virtual_pairs(pulses, edges, before, after, time_step, max_delay = 1.0):
 
 
 
-COPY_DELAY_LEVEL = 0.2    # the copy delay is measured at this fraction of the maximum
+COPY_DELAY_LEVELS = (0.05, 0.10, 0.20)   # where the copy delay is checked: the part of the edge that is timed
 
 
-def copy_delay(pulses, copies, time_step, level = COPY_DELAY_LEVEL):
+def copy_delay(pulses, copies, time_step, level = 0.1):
     """
-    Delay of a detector's copy after its timed channel (ns, either sign): the median over events of the
-    difference of their `level` crossings (anchor rule), copy minus timed. pulses, copies: (N, M), row i
-    the same event.
+    Delay of a detector's copy after its timed channel (ns, either sign), as the data show it at one level:
+    the median over events of the difference of their `level` crossings (anchor rule), copy minus timed.
+    A pure time offset gives the same value at every level; a copy whose edge has another shape does not.
+    pulses, copies: (N, M), row i the same event.
     """
     d = threshold_crossing(copies, level) - threshold_crossing(pulses, level)
     d = d[np.isfinite(d)]

@@ -82,24 +82,37 @@ def test_window_is_measured_unless_set(tmp_path):
     assert (fixed['before_samples'], fixed['after_samples'], fixed['max_delay_ns']) == (8, 5, 1.0)
 
 
-def test_train_on_real_pairs(tmp_path, capsys):
+def test_train_on_real_pairs(tmp_path):
     train, val = make_copies(300, seed = 1), make_copies(100, seed = 2)
     kw = dict(output_dir = str(tmp_path), figures_dir = str(tmp_path), device = torch.device('cpu'))
-    _, meta, history = train_model(train, val, Config(epochs = 2, pairs = 'real'), name = 'real', **kw)
-    assert meta['pairs'] == 'real' and meta['copy_delay'] == 'measured'
-    assert meta['copy_delay_ns'] == pytest.approx(1.13, abs = 0.01)
+    _, meta, history = train_model(train, val, Config(epochs = 2, pairs = 'real', copy_delay_ns = 1.13),
+                                   name = 'real', **kw)
+    assert meta['pairs'] == 'real' and meta['copy_delay_ns'] == 1.13
+    assert all(v == pytest.approx(1.13, abs = 0.02) for v in meta['copy_delay_measured_ns'].values())
     assert history['val_predictions'].shape == (2, 100, 2)
     times = predict(str(tmp_path / 'real'), make_copies(50, seed = 3)[:, :, 0])   # times one channel, like any model
     assert times.shape == (50,) and np.all(np.isfinite(times))
-    _, given, _ = train_model(train, val, Config(epochs = 1, pairs = 'real', copy_delay_ns = 1.1), name = 'given', **kw)
-    assert given['copy_delay'] == 'config' and given['copy_delay_ns'] == 1.1
-    # a copy delay of whole samples: the records share the sampling phase, and training says so
-    capsys.readouterr()
-    train_model(make_copies(200, delay_ns = 1.0, seed = 4), make_copies(50, delay_ns = 1.0, seed = 5),
-                Config(epochs = 1, pairs = 'real'), name = 'locked', **kw)
-    assert 'same phase' in capsys.readouterr().out
     _, virtual, _ = train_model(make_pulses(200), make_pulses(50, seed = 1), Config(epochs = 1), name = 'v', **kw)
     assert virtual['pairs'] == 'virtual' and virtual['copy_delay_ns'] is None
+
+
+def test_real_pairs_check_the_given_copy_delay(tmp_path):
+    kw = dict(output_dir = str(tmp_path), figures_dir = str(tmp_path), device = torch.device('cpu'))
+    train, val = make_copies(200, seed = 1), make_copies(50, seed = 2)
+    with pytest.raises(ValueError, match = 'need copy_delay_ns'):
+        train_model(train, val, Config(epochs = 1, pairs = 'real'), **kw)
+    with pytest.raises(ValueError, match = 'one per detector'):
+        train_model(train, val, Config(epochs = 1, pairs = 'real', copy_delay_ns = [1.13, 1.0]), **kw)
+    with pytest.warns(UserWarning, match = 'differ by more than'):             # the cable says 1.05, the data 1.13
+        train_model(train, val, Config(epochs = 1, pairs = 'real', copy_delay_ns = 1.05), name = 'off', **kw)
+    with pytest.warns(UserWarning, match = 'same phase'):                      # 5 whole samples
+        train_model(make_copies(200, delay_ns = 1.0, seed = 4), make_copies(50, delay_ns = 1.0, seed = 5),
+                    Config(epochs = 1, pairs = 'real', copy_delay_ns = [1.0]), name = 'locked', **kw)
+    shaped = make_copies(200, seed = 6)                                        # a slower copy: delay depends on level
+    slow = make_copies(200, rise = 1.6, seed = 6)
+    shaped[:, :, 1] = slow[:, :, 1]
+    with pytest.warns(UserWarning, match = 'another shape'):
+        train_model(shaped, shaped[:50], Config(epochs = 1, pairs = 'real', copy_delay_ns = 1.13), name = 'shape', **kw)
 
 
 def test_pairs_and_pulse_shapes_must_match(tmp_path):

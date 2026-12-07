@@ -5,6 +5,7 @@ import json
 import os
 import random
 import time
+import warnings
 
 import numpy as np
 import torch
@@ -12,10 +13,13 @@ import torch
 from . import __version__
 from .config import Config, check_pairs
 from .models import CNN_MIN_POINTS, build_model, count_parameters
-from .preprocessing import (apply_normalization, copy_delay, crop_pulses, moments, normalize, real_pairs,
-                            virtual_pairs, window_from_singles)
+from .preprocessing import (COPY_DELAY_LEVELS, apply_normalization, copy_delay, crop_pulses, moments, normalize,
+                            real_pairs, virtual_pairs, window_from_singles)
 
-PHASE_LOCK_SAMPLES = 0.1  # a copy delay this close to a whole number of samples: copies sampled at the same phase
+# Real pairs: checks of the given copy delay against the data
+COPY_DELAY_TOLERANCE_NS = 0.05   # warn if the given delay and the one measured (median over COPY_DELAY_LEVELS) differ more
+COPY_SHAPE_TOLERANCE_NS = 0.02   # warn if the measured delay changes more than this across COPY_DELAY_LEVELS
+PHASE_LOCK_SAMPLES = 0.1         # warn if the measured delay is this close to a whole number of samples (same phase)
 
 
 def set_seed(seed):
@@ -155,8 +159,9 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     between progress lines.
     The crop and the delays come from the config, or, where it leaves them unset (the default), from
     preprocessing.window_from_singles on the timed channel of train_pulses (for a shared model: on all its
-    detectors' pulses). Real pairs: the copy delay is config.copy_delay_ns, or measured on train_pulses
-    (preprocessing.copy_delay).
+    detectors' pulses). Real pairs: the copy delay is config.copy_delay_ns (required, one value); it is also
+    measured on train_pulses at COPY_DELAY_LEVELS, stored in the metadata, and a warning is given if the two
+    disagree or the measured delay depends on the level.
 
     Saves output_dir/name.pt and name.json, and figures_dir/name_{loss,val_delays,val_error}.png.
     Returns (model, metadata, history), history as train_loop's.
@@ -188,18 +193,29 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     # each pulse. Real: the pulse and its copy (independent electronic noise, known delay).
     _, edge_train = crop_pulses(timed, cfg.threshold, before, after)
     _, edge_val = crop_pulses(timed_val, cfg.threshold, before, after)
-    delay_ns = None
+    delay_ns, measured = None, None
     if real:
-        delay_ns = cfg.copy_delay_ns
-        if delay_ns is None:
-            delay_ns = copy_delay(timed[:20000], train_pulses[:20000, :, 1], cfg.time_step)
+        delay_ns = _copy_delay(cfg.copy_delay_ns)
+        measured = {f: copy_delay(timed[:20000], train_pulses[:20000, :, 1], cfg.time_step, f) for f in COPY_DELAY_LEVELS}
+        values = np.array(list(measured.values()))
         phase = delay_ns / cfg.time_step
-        print(f"{name}: real pairs, copy delay {delay_ns:+.4f} ns ({phase:+.3f} samples, "
-              f"{'from the config' if cfg.copy_delay_ns is not None else 'measured'})", flush = True)
-        if abs(phase - round(phase)) < PHASE_LOCK_SAMPLES:
-            print(f'{name}: the copy delay is a whole number of samples (within {PHASE_LOCK_SAMPLES}): both records are '
-                  'sampled at the same phase, so the pairs cannot show phase-dependent timing errors. A delay away '
-                  'from whole (and half) samples is better.', flush = True)
+        print(f'{name}: real pairs, copy delay {delay_ns:+.4f} ns ({phase:+.3f} samples); measured '
+              + ', '.join(f'{v:+.4f} ns at {100 * f:g} %' for f, v in measured.items()), flush = True)
+        if abs(delay_ns - np.median(values)) > COPY_DELAY_TOLERANCE_NS:
+            warnings.warn(f'{name}: the copy delay given ({delay_ns:+.4f} ns) and the one in the data '
+                          f'({np.median(values):+.4f} ns, median of the {", ".join(f"{100 * f:g}" for f in measured)} % '
+                          'crossings, copy minus timed) differ by more than '
+                          f'{1000 * COPY_DELAY_TOLERANCE_NS:g} ps: every label is off by the difference. Check the '
+                          'channels, the sign, and offsets of the channels or connectors besides the cable.')
+        if np.ptp(values) > COPY_SHAPE_TOLERANCE_NS:
+            warnings.warn(f'{name}: the measured copy delay changes by {1000 * np.ptp(values):.0f} ps across the '
+                          f'{", ".join(f"{100 * f:g}" for f in measured)} % levels: the copy\'s edge has another '
+                          'shape, not only a delay.')
+        locked = np.median(values) / cfg.time_step                  # the sampling phase is the data's, not the label's
+        if abs(locked - round(locked)) < PHASE_LOCK_SAMPLES:
+            warnings.warn(f'{name}: the copy delay in the data is a whole number of samples ({locked:+.3f}): both '
+                          'records are sampled at the same phase, so the pairs cannot show phase-dependent timing '
+                          'errors. A delay away from whole (and half) samples is better.')
         train, y_train = real_pairs(timed, train_pulses[:, :, 1], edge_train, before, after, cfg.time_step,
                                     max_delay, delay_ns)
         val, y_val = real_pairs(timed_val, val_pulses[:, :, 1], edge_val, before, after, cfg.time_step,
@@ -231,7 +247,7 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
         'max_delay_ns': max_delay,
         'pairs': cfg.pairs,
         'copy_delay_ns': delay_ns,
-        'copy_delay': None if not real else ('config' if cfg.copy_delay_ns is not None else 'measured'),
+        'copy_delay_measured_ns': None if measured is None else {f'{f:g}': v for f, v in measured.items()},
         'window': 'measured' if window is not None else 'config',
         'baseline_noise': window['noise_sd'] if window is not None else None,
         'normalization_method': cfg.normalization_method,
@@ -260,6 +276,19 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     print(f'{name}: validation MAE {np.mean(np.abs(error)):.4f} ns')
     _validation_figures(pred[:, 0] - pred[:, 1], y_val, os.path.join(figures_dir, name))
     return model, metadata, history
+
+
+def _copy_delay(value):
+    """The one copy delay (ns) of a real-pair training run, from config.copy_delay_ns."""
+    if isinstance(value, (list, tuple)):
+        if len(value) != 1:
+            raise ValueError(f'copy_delay_ns holds {len(value)} values (one per detector); train_model trains one '
+                             'detector: give it that detector\'s value.')
+        value = value[0]
+    if value is None:
+        raise ValueError('Real pairs need copy_delay_ns: the delay of the copy after the timed channel (ns, either '
+                         'sign), e.g. from the cable length.')
+    return float(value)
 
 
 def _validation_figures(predicted, target, prefix):

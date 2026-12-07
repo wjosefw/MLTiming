@@ -1,6 +1,5 @@
 # MLTiming training settings. Pass with `mltiming train --config configs/default.yaml`; any key left out
-# keeps its default (src/mltiming/config.py), and --pairs / --copy-delay / --model-type / --epochs / --seed /
-# --time-step override it.
+# keeps its default (src/mltiming/config.py), and --model-type / --epochs / --seed / --time-step override it.
 
 # Data
 time_step: 0.2            # sampling step of your data (ns)
@@ -8,7 +7,9 @@ time_step: 0.2            # sampling step of your data (ns)
 # Training pairs: virtual (two delayed copies of each pulse; one pulse set per detector) or real (the detector's
 # signal recorded twice, e.g. split with a cable delay; two pulse sets per detector: the timed channel, then its copy)
 pairs: virtual
-copy_delay_ns: null       # real pairs: fixed delay of the copy after the timed channel (ns); null: measured
+copy_delay_ns: null       # real pairs (required): delay of the copy after the timed channel (ns, either sign), e.g. from
+                          # the cable length; one value, or one per detector ([1.0, 1.0]). Training also measures it
+                          # at 5, 10 and 20 % of the maximum and warns if they disagree.
 
 # Crop and pair delays. Left empty (null), they are measured on each detector's training pulses: the crop
 # keeps ~4 baseline samples before the pulse leaves the noise (3 baseline sd) and ends at ~30 % of the edge, and

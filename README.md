@@ -57,10 +57,11 @@ mltiming train --data coinc_train.npy --val-data coinc_val.npy --channels 1
 mltiming train --data coinc_train.npy --val-data coinc_val.npy --shared
 mltiming train --data detA_train.npy detB_train.npy --val-data detA_val.npy detB_val.npy --shared
 
-# Real pairs: an (N, M, 4) file, channels (0, 1) one detector and (2, 3) the other, timed channel then copy
-mltiming train --data coinc4_train.npy --val-data coinc4_val.npy --pairs real
-# time on channel 1 with channel 0 as its copy, and give the copy delay (ns) instead of measuring it
-mltiming train --data coinc4_train.npy --val-data coinc4_val.npy --pairs real --channels 1 0 --copy-delay -1.02
+# Real pairs: an (N, M, 4) file, channels (0, 1) one detector and (2, 3) the other, timed channel then copy.
+# In real.yaml: pairs: real, and copy_delay_ns: [1.0, 1.0] (the copy's delay after the timed channel, per detector)
+mltiming train --data coinc4_train.npy --val-data coinc4_val.npy --config real.yaml
+# time on channel 1 with channel 0 as its copy (the copy then comes first: a negative copy_delay_ns)
+mltiming train --data coinc4_train.npy --val-data coinc4_val.npy --config real.yaml --channels 1 0
 ```
 
 Without `--val-data`, the last 25 % of each detector's events are held out for validation (`--val-fraction`). Each model is saved to `Trained_Models/` as `<name>.pt` (weights) and `<name>.json` (the architecture and preprocessing settings inference needs); the loss curves and validation plots go to `figures/`. `mltiming train --help` lists every option.
@@ -83,7 +84,7 @@ For a coincidence, the command prints the CTR (FWHM of a Gaussian fit to the TOF
 
 ### Settings
 
-Training settings live in [configs/default.yaml](configs/default.yaml): copy it, edit it and pass it with `--config my.yaml`. `--pairs`, `--copy-delay`, `--model-type`, `--epochs`, `--seed` and `--time-step` override it on the command line.
+Training settings live in [configs/default.yaml](configs/default.yaml): copy it, edit it and pass it with `--config my.yaml`. `--model-type`, `--epochs`, `--seed` and `--time-step` override it on the command line.
 
 The crop and the pair delays set how much of the rising edge the network sees, and timing works best when it sees only its first part. By default they are measured on each detector's own training pulses, from its baseline noise and its rising edge:
 
@@ -130,7 +131,7 @@ The two are the same within the fit errors (one seed), and the shared model take
 
 By default (`pairs: virtual`) each training pair is two copies of the same pulse, each delayed by a random whole number of samples: one record per detector is enough. The two copies carry the same noise, so the loss cannot see noise that the network amplifies.
 
-With `pairs: real` (`--pairs real`) each pair is the pulse and a second recording of it, for example the detector signal split into two digitizer channels with a cable between them: the same pulse, its own electronic noise, and a fixed delay. Each member is then delayed by its own random whole number of samples, as for virtual pairs, and the label is exact whatever the delay. The copy delay is measured on the training pulses (median difference of the 20 % crossings, copy minus timed; `copy_delay_ns` / `--copy-delay` to set it). Training warns if the delay is a whole number of samples: both records are then sampled at the same phase, and a delay away from whole and half samples is better. The window is measured on the timed channel. A shared model (`--shared`) is not supported with real pairs yet.
+With `pairs: real` in the config each pair is the pulse and a second recording of it, for example the detector signal split into two digitizer channels with a cable between them: the same pulse, its own electronic noise, and a fixed delay. Each member is then delayed by its own random whole number of samples, as for virtual pairs, and the label is exact whatever the delay. The copy delay is yours to give, `copy_delay_ns` in the config (ns, copy after timed channel, one value or one per detector), for example from the cable length. Training also measures it at 5, 10 and 20 % of the maximum, stores it in the checkpoint, and warns if the data disagree with the given value by more than 50 ps (every label would be off by the difference: channels and connectors can add their own offset to the cable's), if the measured delay changes with the level by more than 20 ps (the copy's edge has another shape), or if the measured delay is a whole number of samples (both records are then sampled at the same phase; a delay away from whole and half samples is better). The window is measured on the timed channel. A shared model (`--shared`) is not supported with real pairs yet.
 
 Real pairs are experimental. On one 22Na LaBr<sub>3</sub> data set at 0.5 ns (one seed) they removed the loss of CTR with long training that virtual pairs showed there, but they timed higher on the rising edge than virtual pairs and gave a worse CTR on clean channels.
 

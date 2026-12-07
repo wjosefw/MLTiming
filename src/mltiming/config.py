@@ -14,8 +14,9 @@ class Config:
     # detector's signal recorded twice, e.g. split with a cable delay between the copies; two pulse sets per
     # detector, (N, M, 2): the timed channel, then its copy)
     pairs: str = 'virtual'
-    copy_delay_ns: float = None       # real pairs: fixed delay of the copy after the timed channel (ns, either sign);
-                                      # None: measured on the training pulses (preprocessing.copy_delay)
+    copy_delay_ns: object = None      # real pairs (required): delay of the copy after the timed channel (ns, either
+                                      # sign), e.g. from the cable length; one value for every detector, or a list
+                                      # with one per detector. Training also measures it and warns if they disagree.
 
     # Crop and pair delays. None (default): measured on each detector's training pulses (of the timed channel)
     # (preprocessing.window_from_singles: the crop keeps ~4 baseline samples before the pulse leaves the noise

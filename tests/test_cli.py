@@ -72,17 +72,26 @@ def test_infer_rejects_misaligned_files(coincidence_files, tmp_path):
 
 def test_train_real_pairs_from_a_four_channel_file(real_pair_files, tmp_path):
     out = tmp_path / 'models'
-    run_train({s: [real_pair_files[s]] for s in ('train', 'val')}, out, '--pairs', 'real')
+    cfg = tmp_path / 'real.yaml'
+    cfg.write_text('pairs: real\ncopy_delay_ns: [1.13, -0.87]\n')
+    files = {s: [real_pair_files[s]] for s in ('train', 'val')}
+    run_train(files, out, '--config', str(cfg))
     assert (out / 'CNN_ch0.pt').exists() and (out / 'CNN_ch2.pt').exists()
     meta = json.load(open(out / 'CNN_ch2.json'))
-    assert meta['pairs'] == 'real' and meta['copy_delay_ns'] == pytest.approx(-0.87, abs = 0.01)
+    assert meta['pairs'] == 'real' and meta['copy_delay_ns'] == -0.87
     tof = tmp_path / 'tof.txt'
     main(['infer', '--checkpoint', str(out / 'CNN_ch0'), str(out / 'CNN_ch2'), '--data', real_pair_files['test'],
           '--channels', '0', '2', '--output', str(tof)])
     assert np.loadtxt(tof).shape == (200, 3)
-    run_train({s: [real_pair_files[s]] for s in ('train', 'val')}, out, '--pairs', 'real', '--channels', '1', '0',
-              '--copy-delay', '-1.13')
-    meta = json.load(open(out / 'CNN_ch1.json'))
-    assert meta['copy_delay_ns'] == -1.13 and meta['copy_delay'] == 'config'
+    cfg.write_text('pairs: real\ncopy_delay_ns: -1.13\n')                  # channel 1 timed, channel 0 its copy
+    run_train(files, out, '--config', str(cfg), '--channels', '1', '0')
+    assert json.load(open(out / 'CNN_ch1.json'))['copy_delay_ns'] == -1.13
+    cfg.write_text('pairs: real\ncopy_delay_ns: [1.13]\n')
+    with pytest.raises(SystemExit, match = '1 values for 2 detector'):
+        run_train(files, out, '--config', str(cfg))
+    cfg.write_text('pairs: real\n')
+    with pytest.raises(SystemExit, match = 'need copy_delay_ns'):
+        run_train(files, out, '--config', str(cfg))
+    cfg.write_text('pairs: real\ncopy_delay_ns: 1.0\n')
     with pytest.raises(SystemExit, match = 'shared model with real pairs'):
-        run_train({s: [real_pair_files[s]] for s in ('train', 'val')}, out, '--pairs', 'real', '--shared')
+        run_train(files, out, '--config', str(cfg), '--shared')
