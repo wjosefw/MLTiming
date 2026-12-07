@@ -74,10 +74,9 @@ def require_time_step(cfg):
     return cfg.time_step
 
 
-PAIRS = ('virtual', 'real')
-
-
 def check_pairs(pairs):
-    if pairs not in PAIRS:
-        raise ValueError(f"pairs must be 'virtual' or 'real' (got {pairs!r}).")
+    """pairs, if a pair generator is registered under it (pairs.py: 'virtual', 'real', or one added with
+    register_pairs); ValueError otherwise."""
+    from .pairs import pair_type
+    pair_type(pairs)
     return pairs

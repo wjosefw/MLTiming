@@ -146,6 +146,8 @@ By default (`pairs: virtual`) each training pair is two copies of the same pulse
 
 With `pairs: real` in the config each pair is the pulse and a second recording of it, for example the detector signal split into two digitizer channels with a cable between them: the same pulse, its own electronic noise, and a fixed delay. Each member is then delayed by its own random whole number of samples, as for virtual pairs, and the label is exact whatever the delay. The copy delay is yours to give, `copy_delay_ns` in the config (ns, copy after timed channel, one value or one per detector), for example from the cable length. Training also measures it at 5, 10 and 20 % of the maximum, stores it in the checkpoint, and warns if the data disagree with the given value by more than 50 ps (every label would be off by the difference: channels and connectors can add their own offset to the cable's), if the measured delay changes with the level by more than 20 ps (the copy's edge has another shape), or if the measured delay is a whole number of samples (both records are then sampled at the same phase; a delay away from whole and half samples is better). The window is measured on the timed channel. A shared model (`--shared`) is not supported with real pairs yet.
 
+Other ways of making pairs can be added without touching the package: subclass `mltiming.pairs.Pairs` (or `VirtualPairs`), give it a `name`, implement `draw` (and `fit` if it measures settings on the training pulses; `redraw = True` draws new training pairs every epoch), and register it with `mltiming.pairs.register_pairs`. The name is then accepted as `pairs` in the config and by `train_model`, and its checkpoints time pulses like any other.
+
 Real pairs are experimental. On one 22Na LaBr<sub>3</sub> data set at 0.5 ns (one seed) they removed the loss of CTR with long training that virtual pairs showed there, but they timed higher on the rising edge than virtual pairs and gave a worse CTR on clean channels.
 
 ## Sample data
@@ -163,7 +165,7 @@ mltiming infer --time-step 0.2 --checkpoint Trained_Models/CNN_ch0 Trained_Model
 
 | Path | Contents |
 |---|---|
-| [src/mltiming/](src/mltiming/) | the package: `preprocessing` (normalisation, crop, virtual and real pairs), `models`, `training`, `inference`, `analysis` (Gaussian fits, CTR), `traditional` (LED, CFD), `data` (loading, detectors), `config`, `cli`, `synthetic` (example pulses) |
+| [src/mltiming/](src/mltiming/) | the package: `preprocessing` (normalisation, crop, virtual and real pairs), `pairs` (the pair generators), `models`, `training`, `inference`, `analysis` (Gaussian fits, CTR), `traditional` (LED, CFD), `data` (loading, detectors), `config`, `cli`, `synthetic` (example pulses) |
 | [configs/](configs/) | default training settings |
 | [notebooks/](notebooks/) | `quickstart`: training, timing and the LED / CFD comparison on the sample data |
 | [tests/](tests/) | `pytest`, on synthetic pulses |

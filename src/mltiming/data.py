@@ -91,12 +91,13 @@ def load_detectors(paths, channels = None, pairs = 'virtual'):
     Labels: 'ch{k}' for (timed) channel k of a multi-channel file ('{file}_ch{k}' if several files
     are given), the file name without extension for a one-detector file.
     """
+    from .pairs import pair_type
     paths = [paths] if isinstance(paths, (str, os.PathLike)) else list(paths)
     detectors = []
     for path in paths:
         data = as_channels(load_array(path))
         stem = os.path.splitext(os.path.basename(path))[0]
-        if pairs == 'real':
+        if pair_type(pairs).records == 2:
             chans = list(range(data.shape[2]) if channels is None else channels)
             if data.shape[2] < 2 or len(chans) % 2:
                 raise ValueError(f"{path}: real pairs need two channels per detector (timed, copy); the file has "

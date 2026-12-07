@@ -8,8 +8,7 @@ import torch
 
 from .data import same_time_step
 from .models import build_model
-from .preprocessing import crop_pulses, threshold_crossing
-from .training import model_features
+from .preprocessing import crop_pulses, model_features, threshold_crossing
 
 
 def _checkpoint_paths(path):

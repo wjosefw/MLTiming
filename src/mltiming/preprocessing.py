@@ -235,6 +235,18 @@ def window_from_singles(pulses, time_step, threshold = 0.1, n_max = 20000):
                 noise_sd = sd, noise_level = noise_level, end_level = level_at(end[after]), delay_level = delay_level)
 
 
+def model_features(x, metadata):
+    """What the model reads from crops or pairs x (N, F) or (N, F, 2): x itself for CNN / MLPWAVE, its
+    normalised moments for MLP / KAN (with the normalisation params stored in metadata)."""
+    if metadata['model_type'] in ('CNN', 'MLPWAVE'):
+        return x
+    single = x.ndim == 2
+    m = moments(x[:, :, None] if single else x, order = metadata['moments_order'])
+    params = (np.array(metadata['normalization_params_min']), np.array(metadata['normalization_params_max']))
+    m = apply_normalization(m, params, method = metadata['normalization_method'])
+    return m[:, :, 0] if single else m
+
+
 def moments(pulses, order = 4):
     """
     Moments of each pulse: sum over time of pulse * t**k, k = 0 .. order - 1, with t the sample

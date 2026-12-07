@@ -173,3 +173,37 @@ def test_training_learns_sub_sample_timing(tmp_path):
     ctr = coincidence_resolution(time_of_flight((model, metadata), test[:, :, 0], test[:, :, 1])[2])[1].fwhm
     assert 0.5 * led < ctr < 1.1 * led
 
+
+def test_a_registered_pair_generator(tmp_path):
+    """A pair generator added with register_pairs is accepted by the config and train_model; with redraw it draws
+    new training pairs every epoch, and what its fit returns goes into the checkpoint metadata."""
+    from mltiming.pairs import PAIRS, VirtualPairs, register_pairs
+
+    calls = []
+
+    @register_pairs
+    class Counting(VirtualPairs):
+        name = 'counting'
+        redraw = True
+
+        def fit(self, train_pulses):
+            return {'counting': {'pulses': len(train_pulses)}}
+
+        def draw(self, pulses, split = 'train'):
+            calls.append(split)
+            return super().draw(pulses, split)
+
+    try:
+        cfg = load_config(None, time_step = 0.2, epochs = 3, pairs = 'counting')
+        model, metadata, _ = train_model(make_pulses(200), make_pulses(50, seed = 1), cfg, name = 'c',
+                                         output_dir = str(tmp_path), figures_dir = str(tmp_path),
+                                         device = torch.device('cpu'))
+        assert calls == ['train', 'val', 'train', 'train']          # first epoch's pairs, validation, then 2 redraws
+        saved = json.load(open(tmp_path / 'c.json'))
+        assert saved['pairs'] == 'counting' and saved['counting'] == {'pulses': 200}
+        assert np.isfinite(predict((model, metadata), make_pulses(20, seed = 2))).all()
+    finally:
+        PAIRS.pop('counting')
+    with pytest.raises(ValueError, match = 'pairs must be one of'):
+        load_config(None, pairs = 'counting')
+
