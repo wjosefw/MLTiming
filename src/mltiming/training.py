@@ -58,18 +58,17 @@ def plot_loss(train_loss, val_loss, path):
     fig.savefig(path)
 
 
-def train_loop(model, optimizer, train_loader, val_loader, epochs, test_tensor = None, device = None,
+def train_loop(model, optimizer, train_loader, val_loader, epochs, device = None,
                loss_plot = None, log_every = 10, redraw = None):
     """
     Pairwise training of any model of models.build_model. Each batch holds pairs (B, F, 2) and
     labels (B, 1): the model times each member, the loss compares the difference with the label.
 
-    test_tensor: optional single pulses (N_test, F), predicted at every epoch. loss_plot: optional path
-    the loss curves are saved to every log_every epochs. redraw: optional function returning a new training
+    loss_plot: optional path the loss curves are saved to every log_every epochs. redraw: optional function returning a new training
     loader, called before every epoch after the first (pairs drawn again every epoch).
 
     Returns a dict of numpy arrays: train_loss (epochs,), val_loss (epochs,), val_predictions
-    (epochs, N_val, 2) and, with test_tensor, test_predictions (epochs, N_test).
+    (epochs, N_val, 2).
     """
     device = device or default_device()
     model.to(device)
@@ -78,9 +77,6 @@ def train_loop(model, optimizer, train_loader, val_loader, epochs, test_tensor =
     train_loss = np.zeros(epochs)
     val_loss = np.zeros(epochs)
     val_predictions = torch.zeros((epochs, len(val_loader.dataset), 2), device = device)
-    if test_tensor is not None:
-        test_tensor = test_tensor.to(device)
-        test_predictions = torch.zeros((epochs, test_tensor.shape[0]), device = device)
 
     for epoch in range(epochs):
         if redraw is not None and epoch > 0:
@@ -98,8 +94,6 @@ def train_loop(model, optimizer, train_loader, val_loader, epochs, test_tensor =
 
         model.eval()
         with torch.no_grad():
-            if test_tensor is not None:
-                test_predictions[epoch] = model(test_tensor).squeeze(-1)
             running, start_idx = 0.0, 0
             for inputs, labels in val_loader:
                 inputs, labels = inputs.to(device), labels.to(device)
@@ -117,8 +111,6 @@ def train_loop(model, optimizer, train_loader, val_loader, epochs, test_tensor =
 
     print(f'Training time {time.time() - start:.1f} s')
     history = dict(train_loss = train_loss, val_loss = val_loss, val_predictions = val_predictions.cpu().numpy())
-    if test_tensor is not None:
-        history['test_predictions'] = test_predictions.cpu().numpy()
     return history
 
 

@@ -67,27 +67,6 @@ def fit_gaussian(array, shift = 0.0, nbins = 51, range = 0.5, limit = 1):
     return fit_histogram(0.5 * (edges[1:] + edges[:-1]), counts)
 
 
-def get_gaussian_params(array, shift, nbins = 51, range = 0.5, limit = 1):
-    """fit_gaussian as ((H, x0, FWHM), perr). Raises RuntimeError if the fit fails."""
-    fit = fit_gaussian(array, shift, nbins = nbins, range = range, limit = limit)
-    if not fit.success:
-        raise RuntimeError(f'Gaussian fit failed: {fit.message}')
-    return (fit.H, fit.x0, fit.fwhm), fit.perr
-
-
-def calculate_gaussian_center(vector, nbins = 51, limit = 3):
-    """Centroid (x0) of a gauss() fit to the histogram over [-limit, limit] of each row of vector
-    (2-D). NaN, with a warning, for a row whose fit fails."""
-    centroid = []
-    for row in np.atleast_2d(vector):
-        counts, edges = np.histogram(row, bins = nbins, range = [-limit, limit])
-        fit = fit_histogram(0.5 * (edges[1:] + edges[:-1]), counts)
-        if not fit.success:
-            warnings.warn(f'Gaussian centroid fit failed: {fit.message}')
-        centroid.append(fit.x0 if fit.success else np.nan)
-    return np.array(centroid, dtype = 'float64')
-
-
 def plot_gaussian(array, shift, nbins = 51, label = ' ', range = 0.8, limit = 1, color = None):
     """Histogram of array - shift around its peak (as fit_gaussian) with the Gaussian fit drawn over it
     (in color, or the next colour of the cycle)."""
