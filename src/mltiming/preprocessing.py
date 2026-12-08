@@ -101,33 +101,6 @@ def crop_pulses(pulses, threshold = 0.1, before = 8, after = 5, anchor = 0.5):
     return np.where(inside, gathered, 0).astype(np.float32), edge
 
 
-def virtual_pairs(pulses, edges, before, after, time_step, max_delay = 1.0):
-    """
-    Virtual coincidence pairs for pairwise training, cut from the full waveforms.
-
-    Each pair holds two copies of the same pulse, each delayed by its own random whole number of
-    samples (uniform in 0..max_delay ns, rounded to the sampling grid); the label is the difference
-    of the two delays, d0 - d1 (ns). The copies are cut with the crop of `crop_pulses` (`before`
-    samples before the edge sample, `after` from it on), so the samples that move into the crop are
-    the real ones that precede it. Pulses arrive at random sub-sample phases already, so
-    whole-sample delays need no interpolation. Samples outside the record are 0. Draws from
-    numpy's global random state (seeded by `training.set_seed`).
-
-    pulses: full waveforms (N, M); edges: edge sample of each pulse (N,), from crop_pulses.
-    Returns pairs (N, before + after, 2) float32 and labels (N,) float32.
-    """
-    pulses = np.asarray(pulses, dtype = np.float32)
-    n, m = pulses.shape
-    shifts = np.rint(np.random.uniform(0, max_delay, size = (n, 2)) / time_step).astype(np.int64)
-    starts = np.asarray(edges, dtype = np.int64) - before
-    pos = starts[:, None, None] + np.arange(before + after)[None, :, None] - shifts[:, None, :]
-    inside = (pos >= 0) & (pos < m)
-    pairs = np.where(inside, pulses[np.arange(n)[:, None, None], np.clip(pos, 0, m - 1)], 0).astype(np.float32)
-    labels = ((shifts[:, 0] - shifts[:, 1]) * time_step).astype(np.float32)
-    return pairs, labels
-
-
-
 COPY_DELAY_LEVELS = (0.05, 0.10, 0.20)   # where the copy delay is checked: the part of the edge that is timed
 
 
@@ -145,20 +118,22 @@ def copy_delay(pulses, copies, time_step, level = 0.1):
     return float(np.median(d)) * time_step
 
 
-def real_pairs(pulses, copies, edges, before, after, time_step, max_delay = 1.0, delay_ns = 0.0):
+def make_pairs(pulses, copies, edges, before, after, time_step, max_delay = 1.0, delay_ns = 0.0):
     """
-    Real pairs for pairwise training: member 0 cut from the timed record, member 1 from its copy (the same
-    pulse recorded again, with its own electronic noise, `delay_ns` later; either sign). Each member is
-    further delayed by its own random whole number of samples, exactly as in `virtual_pairs`.
+    Training pairs, cut from the full waveforms: member 0 from the timed record, member 1 from its copy, each
+    delayed by its own random whole number of samples (uniform in 0..max_delay ns, rounded to the sampling grid).
 
-    Both members are cut with the crop of `crop_pulses` at the timed pulse's edge sample, member 1 offset by
-    the copy delay rounded to whole samples, so both see the edge where a virtual pair would. The label is
-    the time difference of the two members in crop time: (s0 - s1 + offset) * time_step - delay_ns, which is
-    exact whatever the delay (whole samples or not). Samples outside the record are 0. Draws from numpy's
-    global random state (seeded by `training.set_seed`).
+    The copy is either a second recording of the pulse (real pairs: e.g. the signal split through a cable, with its
+    own noise, `delay_ns` later, either sign) or the pulse itself (virtual pairs: copies = pulses, delay_ns = 0).
+    Both members are cut with the crop of `crop_pulses` (`before` samples before the timed pulse's edge sample,
+    `after` from it on), member 1 offset by the copy delay rounded to whole samples, so the samples that move into
+    the crop are the real ones that precede it. The label is the time difference of the two members in crop time:
+    (s0 - s1 + offset) * time_step - delay_ns (ns), exact whatever the delay. Pulses arrive at random sub-sample
+    phases already, so whole-sample delays need no interpolation. Samples outside the record are 0. Draws from
+    numpy's global random state (seeded by `training.set_seed`).
 
-    pulses, copies: full waveforms (N, M); edges: edge sample of each timed pulse (N,), from crop_pulses.
-    Returns pairs (N, before + after, 2) float32 and labels (N,) float32.
+    pulses, copies: full waveforms (N, M), row i the same event; edges: edge sample of each timed pulse (N,), from
+    crop_pulses. Returns pairs (N, before + after, 2) float32 and labels (N,) float32.
     """
     rec = np.stack([np.asarray(pulses, dtype = np.float32), np.asarray(copies, dtype = np.float32)], axis = 2)
     n, m, _ = rec.shape
@@ -221,7 +196,7 @@ def window_from_singles(pulses, time_step, threshold = 0.1, n_max = 20000, basel
     - max delay: the median time from the DELAY_LEVEL crossing (or the noise point, if higher) to the
       crop end, so the most-delayed copy still shows the edge up to the timing level. Measured on the
       edge in ns, not in samples, so it follows the pulse at any sampling step; at least one sample.
-      Each pair member's delay is drawn up to it and rounded to whole samples (virtual_pairs).
+      Each pair member's delay is drawn up to it and rounded to whole samples (make_pairs).
 
     The crop stays aligned on the `threshold` crossing (anchor rule). Returns a dict with before,
     after (samples), max_delay_ns, and what they were measured from (noise_sd, noise_level,

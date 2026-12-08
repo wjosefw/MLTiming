@@ -24,8 +24,9 @@ gate: null                # {name: [lo, hi]} in pulse area (the record's integra
 gate_fwhm: 1.0            # width of the fitted gate, in photopeak FWHM
 photopeak_search: null    # {name: [lo, hi]}: where to look for the photopeak (default: the highest-energy clear peak)
 
-# Training pairs: virtual (two delayed copies of each pulse; one record per detector) or real (the detector's signal
-# recorded twice, e.g. split with a cable delay; two records per detector: the timed channel, then its copy)
+# Training pairs: each pulse and a copy, each delayed by its own random whole number of samples. virtual: the copy is
+# the pulse itself (one channel per detector is enough); real: the copy is a second recording of the pulse (e.g. split
+# with a cable delay; detectors given as [timed, copy] channels). Switching needs no new `mltiming prepare`.
 pairs: virtual
 copy_delay_ns: null       # real pairs (required): delay of the copy after the timed channel (ns, either sign), e.g.
                           # from the cable length; one value, or one per detector ([1.0, 1.0]). Training also measures

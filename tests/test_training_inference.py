@@ -101,6 +101,19 @@ def test_window_is_measured_unless_set(tmp_path):
     assert (fixed['before_samples'], fixed['after_samples'], fixed['max_delay_ns']) == (8, 5, 1.0)
 
 
+def test_pulses_become_timed_copy_records():
+    """Every pair generator gets [timed, copy] records: virtual pairs use the pulse as its own copy, real pairs the
+    recorded one."""
+    from mltiming.pairs import pair_type
+    x = make_copies(20)
+    virtual, real = pair_type('virtual'), pair_type('real')
+    np.testing.assert_array_equal(virtual.records(x), np.stack([x[:, :, 0]] * 2, -1))      # a recorded copy is ignored
+    np.testing.assert_array_equal(virtual.records(x[:, :, 0]), virtual.records(x))
+    np.testing.assert_array_equal(real.records(x), x)
+    with pytest.raises(ValueError, match = 'recorded copy'):
+        real.records(x[:, :, 0])
+
+
 def test_train_on_real_pairs(tmp_path):
     train, val = make_copies(300, seed = 1), make_copies(100, seed = 2)
     kw = dict(output_dir = str(tmp_path), figures_dir = str(tmp_path), device = torch.device('cpu'))
@@ -139,8 +152,9 @@ def test_pairs_and_pulse_shapes_must_match(tmp_path):
     with pytest.raises(ValueError, match = r'\(N, M, 2\)'):
         train_model(make_pulses(100), make_pulses(50, seed = 1),
                     Config(time_step = 0.2, epochs = 1, pairs = 'real', settings = {'copy_delay_ns': 1.0}), **kw)
-    with pytest.raises(ValueError, match = 'one record per detector'):
-        train_model(make_copies(100), make_copies(50, seed = 1), Config(time_step = 0.2, epochs = 1), **kw)
+    three = np.concatenate([make_copies(100), make_pulses(100)[:, :, None]], -1)
+    with pytest.raises(ValueError, match = r'\[timed, copy\] records'):
+        train_model(three, three[:50], Config(time_step = 0.2, epochs = 1), **kw)
     with pytest.raises(ValueError, match = 'virtual'):
         train_model(make_pulses(100), make_pulses(50, seed = 1), Config(time_step = 0.2, epochs = 1, pairs = 'cable'), **kw)
 

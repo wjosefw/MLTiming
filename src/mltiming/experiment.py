@@ -22,7 +22,6 @@ from . import reference as R
 from .analysis import SUB_SAMPLE_CTR, suspicious_ctr
 from .config import for_detectors, load_experiment
 from .data import same_time_step
-from .pairs import pair_type
 
 
 def prepared(exp, cfg):
@@ -49,14 +48,9 @@ def train(path, device=None):
     exp, cfg = load_experiment(path)
     info = prepared(exp, cfg)
     dets = info['detectors']
-    records = pair_type(cfg.pairs).records
-    if records > 1 and not all(isinstance(c, list) for c in dets.values()):
-        raise ValueError(f'{path}: {cfg.pairs} pairs need every detector as [timed, copy] channels (detectors)')
     paths = []
     for d, c in zip(dets, for_detectors(cfg, len(dets))):
         x, xv = (np.load(os.path.join(exp['out'], f'{d}_{s}.npz'))['data'] for s in ('train', 'val'))
-        if records == 1 and x.ndim == 3:              # [timed, copy] detectors, trained on the timed channel alone
-            x, xv = x[:, :, 0], xv[:, :, 0]
         ckpt = checkpoint(exp, cfg, d)
         train_model(x, xv, c, name=os.path.basename(ckpt), output_dir=os.path.dirname(ckpt), detectors=[d],
                     device=device)
@@ -121,7 +115,7 @@ def infer(path, data=None, output=None, device=None):
     results = {}
     for pair, t in info['test'].items():
         a, b = t['detectors']
-        x = np.load(os.path.join(exp['out'], t['file']))['data']
+        x = R.test_set(exp['out'], t)
         rows = []
         for meth in ('LED', 'CFD'):
             r = ref['pairs'][pair][meth]
@@ -131,7 +125,7 @@ def infer(path, data=None, output=None, device=None):
             rows.append(dict(method=meth, setting=setting,
                              **{k: r[k] for k in ('ctr_held_out', 'err_held_out', 'ctr_all', 'err_all')}))
         ta, tb = (predict(models[d], x[:, :, k], device=device, time_step=info['time_step'])
-                  for d, k in zip((a, b), t['timed']))
+                  for k, d in enumerate((a, b)))
         tof = ta - tb
         held, err_held = R.ctr(tof[1::2])
         full, err_full = R.ctr(tof)

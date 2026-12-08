@@ -82,7 +82,7 @@ def load_detectors(paths, channels = None, pairs = 'virtual'):
 
     Virtual pairs (one record per detector): a (N, M) file is one detector; a (N, M, C) file gives its
     channels `channels` (all of them if None).
-    Real pairs (two records per detector, pairs = 'real', or any pair generator with `records` > 1): a (N, M, C)
+    Real pairs (two records per detector, pairs = 'real', or any pair generator with `recorded_copy`): a (N, M, C)
     file gives its channels `channels` (all of them if None) read in groups, timed channel first: (0, 1), (2, 3),
     ... by default; e.g. channels [1, 0] times on channel 1 with channel 0 as its copy. A (N, M, 2) file with the
     default channels is one detector.
@@ -96,7 +96,7 @@ def load_detectors(paths, channels = None, pairs = 'virtual'):
     for path in paths:
         data = as_channels(load_array(path))
         stem = os.path.splitext(os.path.basename(path))[0]
-        k = pair_type(pairs).records
+        k = 2 if pair_type(pairs).recorded_copy else 1
         if k > 1:
             chans = list(range(data.shape[2]) if channels is None else channels)
             if data.shape[2] < k or len(chans) % k:

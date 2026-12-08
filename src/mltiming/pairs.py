@@ -2,13 +2,14 @@
 
 A pair generator is a subclass of Pairs registered under a name, the config's `pairs`. train_model builds one per
 model with the crop and the delays, lets it measure what it needs on the training pulses (`fit`), and draws the
-training and validation pairs (`draw`): once, or again every epoch if the generator sets `redraw`. Two come with the
-package:
+training and validation pairs (`draw`): once, or again every epoch if the generator sets `redraw`.
 
-  virtual  two copies of each pulse, each delayed by its own random whole number of samples; one record per
-           detector, (N, M)
-  real     the pulse and its second recording (e.g. the signal split through a cable), each delayed further; two
-           records per detector, (N, M, 2): the timed channel, then its copy
+Every pair is a pulse and its copy, each delayed by its own random whole number of samples (preprocessing.make_pairs);
+the pulses come as [timed, copy] records, (N, M, 2) (Pairs.records). Two generators come with the package; they
+differ only in the copy:
+
+  virtual  the copy is the pulse itself (one record per detector is enough)
+  real     the copy is a second recording of the pulse (e.g. the signal split through a cable), with its own noise
 
 Others are added with `register_pairs` (a subclass with its own `name`), from Python or a config's `plugins`, and
 are then accepted wherever `pairs` is, with their own settings. Their checkpoints are ordinary checkpoints: inference
@@ -18,7 +19,7 @@ import warnings
 
 import numpy as np
 
-from .preprocessing import COPY_DELAY_LEVELS, copy_delay, crop_pulses, real_pairs, virtual_pairs
+from .preprocessing import COPY_DELAY_LEVELS, copy_delay, crop_pulses, make_pairs
 
 # Real pairs: checks of the given copy delay against the data
 COPY_DELAY_TOLERANCE_NS = 0.05   # warn if the given delay and the one measured (median over COPY_DELAY_LEVELS) differ more
@@ -48,19 +49,22 @@ class Pairs:
     Base of the pair generators. A subclass sets
 
       name     its name (the config's `pairs`)
-      records  pulse records per detector: 1, pulses (N, M); 2, the timed channel and its copy (N, M, 2). The crop,
-               the window and the timing always concern the timed record.
+      recorded_copy  True if the copy must be a second recording of the pulse (the pulses given as (N, M, 2)); False
+               to pair each pulse with itself (any recorded copy is ignored). The crop, the window and the timing
+               always concern the timed record.
       redraw   True to draw new training pairs every epoch (validation pairs are drawn once)
       settings its own config keys and their defaults, stored in the checkpoint metadata (read with self.setting)
       per_detector  settings that may be given as one value per detector (a list, split by the command line)
 
-    and implements draw(); fit() if it measures what it needs on the training pulses; check(cfg) (a classmethod)
+    and, if it needs to, draw() (default: make_pairs of the timed record and its copy, the copy `delay_ns` later);
+    fit() if it measures what it needs on the training pulses; check(cfg) (a classmethod)
     to reject settings before any work is done. The instance holds the config (`cfg`, with time_step and threshold),
     the crop (`before`, `after`, samples around the edge sample), `max_delay` (ns) and `label` (the model's name, for
     messages).
     """
     name = None
-    records = 1
+    recorded_copy = False
+    delay_ns = 0.0
     redraw = False
     settings = {}
     per_detector = ()
@@ -75,37 +79,49 @@ class Pairs:
     def __init__(self, cfg, before, after, max_delay, label = 'model'):
         self.cfg, self.before, self.after, self.max_delay, self.label = cfg, before, after, max_delay, label
 
+    @classmethod
+    def records(cls, pulses, name = 'pulses'):
+        """The pulses as [timed, copy] records (N, M, 2): (N, M) pulses are their own copy; (N, M, 2) records keep
+        their copy if the generator uses recorded copies, else their timed record is its own copy."""
+        x = np.asarray(pulses)
+        if x.ndim == 3 and x.shape[2] == 2:
+            return x if cls.recorded_copy else np.stack([x[:, :, 0], x[:, :, 0]], axis = 2)
+        if x.ndim == 2 and not cls.recorded_copy:
+            return np.stack([x, x], axis = 2)
+        if cls.recorded_copy:
+            raise ValueError(f'{name}: {cls.name} pairs need each pulse and its recorded copy, (N, M, 2): the timed '
+                             f'channel, then the copy (in an experiment file, detectors as [timed, copy] channels). '
+                             f'Got shape {x.shape}.')
+        raise ValueError(f'{name}: expected pulses (N, M), or [timed, copy] records (N, M, 2); got shape {x.shape}.')
+
     def fit(self, train_pulses):
         """Measure what the pairs need on the training pulses. Returns entries for the checkpoint metadata."""
         return {}
 
     def draw(self, pulses, split = 'train'):
         """Pairs (N, before + after, 2) float32 and labels (N,) float32, ns (member 0's time minus member 1's) from
-        pulses of this detector; split is 'train' or 'val'."""
-        raise NotImplementedError
+        [timed, copy] records (N, M, 2) of this detector; split is 'train' or 'val'."""
+        return make_pairs(pulses[:, :, 0], pulses[:, :, 1], self.edges(pulses), self.before, self.after,
+                          self.cfg.time_step, self.max_delay, self.delay_ns)
 
     def edges(self, pulses):
         """The edge sample of each pulse's timed record (crop_pulses)."""
-        timed = pulses[:, :, 0] if self.records == 2 else pulses
-        return crop_pulses(timed, self.cfg.threshold, self.before, self.after)[1]
+        return crop_pulses(pulses[:, :, 0], self.cfg.threshold, self.before, self.after)[1]
 
 
 @register_pairs
 class VirtualPairs(Pairs):
-    """Two copies of each pulse, each delayed by its own random whole number of samples (preprocessing.virtual_pairs)."""
+    """Each pulse paired with itself: two copies, each delayed by its own random whole number of samples."""
     name = 'virtual'
-
-    def draw(self, pulses, split = 'train'):
-        return virtual_pairs(pulses, self.edges(pulses), self.before, self.after, self.cfg.time_step, self.max_delay)
 
 
 @register_pairs
 class RealPairs(Pairs):
-    """The pulse and its copy, each delayed further (preprocessing.real_pairs). copy_delay_ns (required): the delay
+    """Each pulse paired with its recorded copy, each delayed further. copy_delay_ns (required): the delay
     of the copy after the timed channel (ns, either sign), e.g. from the cable length; one value, or one per detector.
     fit measures it at COPY_DELAY_LEVELS and warns if the data disagree with it."""
     name = 'real'
-    records = 2
+    recorded_copy = True
     settings = {'copy_delay_ns': None}
     per_detector = ('copy_delay_ns',)
 
@@ -140,10 +156,6 @@ class RealPairs(Pairs):
                           'records are sampled at the same phase, so the pairs cannot show phase-dependent timing '
                           'errors. A delay away from whole (and half) samples is better.')
         return {'copy_delay_ns': delay_ns, 'copy_delay_measured_ns': {f'{f:g}': v for f, v in measured.items()}}
-
-    def draw(self, pulses, split = 'train'):
-        return real_pairs(pulses[:, :, 0], pulses[:, :, 1], self.edges(pulses), self.before, self.after,
-                          self.cfg.time_step, self.max_delay, self.delay_ns)
 
 
 def _copy_delay(value):

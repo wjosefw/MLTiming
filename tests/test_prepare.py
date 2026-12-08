@@ -89,8 +89,7 @@ def test_real_pairs_layout(tmp_path):
     info = P.prepare(cfg, ev, figure=False)
     assert np.load(tmp_path / 'out' / 'A_train.npz')['data'].shape == (500, M, 2)
     t = info['test']['A - B']
-    assert np.load(tmp_path / 'out' / 'test_A_B.npz')['data'].shape[1:] == (M, 4) and t['channels'] == [0, 1, 2, 3]
-    assert t['timed'] == [0, 2]
+    assert np.load(tmp_path / 'out' / 'test_A_B.npz')['data'].shape[1:] == (M, 2) and t['channels'] == [0, 2]
 
 
 def test_only_positive_baseline_subtracted_pulses(coincidences, tmp_path):

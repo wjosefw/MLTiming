@@ -156,9 +156,9 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     Train one MLTiming model on singles and save it.
 
     train_pulses, val_pulses: max-normalised pulses of one detector, or of several detectors concatenated (a
-    model shared by them). Virtual pairs (config.pairs = 'virtual'): (N, M). Real pairs ('real'): (N, M, 2), the
-    timed channel and its copy, row i the same event. Any other pair generator registered in pairs.py: as many
-    records as it declares. config: a Config (time_step required; load_config checks it). detectors: labels of the
+    model shared by them): (N, M), or [timed, copy] records (N, M, 2), row i the same event. They are first made
+    [timed, copy] records (pairs.Pairs.records): virtual pairs (config.pairs = 'virtual') pair each pulse with
+    itself (a recorded copy is ignored); real pairs ('real') with its recorded copy, so they need (N, M, 2). config: a Config (time_step required; load_config checks it). detectors: labels of the
     detectors the pulses come from, stored in the metadata. log_every: epochs between progress lines.
     Pulses that never cross the threshold are left out (with a message); fewer than half crossing is an error.
     The crop and the delays come from the config, or, where it leaves them unset (the default), from
@@ -179,8 +179,7 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     figures_dir = os.path.join(output_dir, 'figures') if figures_dir is None else figures_dir
     train_pulses, val_pulses = check_training_pulses(train_pulses, val_pulses, cfg, name)
     set_seed(cfg.seed)
-    timed = train_pulses[:, :, 0] if pair_cls.records > 1 else train_pulses
-    before, after, max_delay, window = crop_window(timed, cfg, name)
+    before, after, max_delay, window = crop_window(train_pulses[:, :, 0], cfg, name)
 
     # Pairs (pairs.py): measured on the training pulses, then drawn for training and validation
     generator = pair_cls(cfg, before, after, max_delay, name)
@@ -219,22 +218,17 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
 # The steps of train_model
 # ----------------------------------------------------------------------------------------------------------------------
 def check_training_pulses(train_pulses, val_pulses, cfg, name = 'model'):
-    """The training and validation pulses as the config's pair generator needs them: shape ((N, M), or (N, M, records)
-    with the timed channel first), positive and max-normalised (data.check_pulses), and without the pulses that never
-    cross the threshold (ValueError if fewer than MIN_CROSSING of them cross). Returns (train_pulses, val_pulses)."""
+    """The training and validation pulses as [timed, copy] records (N, M, 2) for the config's pair generator
+    (pairs.Pairs.records), positive and max-normalised (data.check_pulses), and without the pulses whose timed record
+    never crosses the threshold (ValueError if fewer than MIN_CROSSING of them cross). Returns (train_pulses,
+    val_pulses)."""
     pair_cls = components(cfg)[1]
-    k = pair_cls.records
+    out = []
     for split, x in (('training', train_pulses), ('validation', val_pulses)):
-        if k > 1 and (np.ndim(x) != 3 or np.shape(x)[2] != k):
-            raise ValueError(f'{cfg.pairs.capitalize()} pairs need {k} records per detector, (N, M, {k}): the timed '
-                             f'channel first. The {split} pulses have shape {np.shape(x)}.')
-        if k == 1 and np.ndim(x) != 2:
-            raise ValueError(f'{cfg.pairs.capitalize()} pairs need one record per detector, (N, M). The {split} pulses '
-                             f'have shape {np.shape(x)}: pick one channel, or set pairs to real for (N, M, 2) copies.')
-    check_pulses(train_pulses, f'{name} (training)')
-    check_pulses(val_pulses, f'{name} (validation)')
-    return (_crossing(train_pulses, k > 1, cfg.threshold, f'{name} (training)'),
-            _crossing(val_pulses, k > 1, cfg.threshold, f'{name} (validation)'))
+        x = pair_cls.records(x, f'{name} ({split})')
+        check_pulses(x if pair_cls.recorded_copy else x[:, :, 0], f'{name} ({split})')
+        out.append(_crossing(x, cfg.threshold, f'{name} ({split})'))
+    return tuple(out)
 
 
 def crop_window(timed, cfg, name = 'model'):
@@ -281,11 +275,10 @@ def save_trained(model, metadata, history, y_val, name, output_dir, figures_dir)
 MIN_CROSSING = 0.5   # train_model stops if fewer than this share of the pulses cross the threshold
 
 
-def _crossing(pulses, two, threshold, name):
-    """The pulses whose (timed) record crosses `threshold` on a rising edge; the others (no pulse, pile-up, a
-    clipped record) are left out with a message. ValueError if fewer than MIN_CROSSING of them cross."""
-    timed = pulses[:, :, 0] if two else pulses
-    ok = np.isfinite(threshold_crossing(np.asarray(timed), threshold))
+def _crossing(pulses, threshold, name):
+    """The [timed, copy] records whose timed record crosses `threshold` on a rising edge; the others (no pulse,
+    pile-up, a clipped record) are left out with a message. ValueError if fewer than MIN_CROSSING of them cross."""
+    ok = np.isfinite(threshold_crossing(pulses[:, :, 0], threshold))
     if ok.mean() < MIN_CROSSING:
         raise ValueError(f'{name}: only {ok.sum()} of {len(ok)} pulses cross the threshold {threshold} on a rising '
                          'edge. Are they positive, baseline-subtracted and normalised to their maximum?')

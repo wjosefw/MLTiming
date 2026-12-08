@@ -19,8 +19,9 @@ Steps:
   5. pulses    normalised by mltiming's normalize_by_max; pulses with no crossing of `threshold`
                (mltiming's crop reference) are dropped.
 
-Output (`out:`): {detector}_train.npz, {detector}_val.npz ((N, M), or (N, M, 2) for real pairs), test_{a}_{b}.npz per
-detector pair (N, M, C) with the two detectors' channels (a's, then b's), each with its `time_step` recorded (so no command needs it again), energy.png
+Output (`out:`): {detector}_train.npz, {detector}_val.npz ((N, M), or (N, M, 2) [timed, copy] for detectors given as
+[timed, copy]), test_{a}_{b}.npz per detector pair (N, M, 2) with the two detectors' timed channels (a's, then b's),
+each with its `time_step` recorded (so no command needs it again), energy.png
 (spectra, photopeak fits, gates) and info.json (every setting as used, the photopeaks, the counts).
 
 Its keys of the experiment file (only `data`, `out` and `time_step` are required; the training settings are
@@ -287,12 +288,12 @@ def prepare(cfg, x, figure=True):
         if len(idx) == 0:
             raise ValueError(f'{a} - {b}: every coincidence is a training or validation single of {a} or {b}: lower '
                              'n_train and n_val, or use more events.')
-        chs = channels(dets[a]) + channels(dets[b])
+        chs = [timed(dets[a]), timed(dets[b])]           # the networks time one channel: copies are for training
         test, dropped = load(idx, chs)
         file = f'test_{a}_{b}.npz'
         save(os.path.join(out, file), test)
         info['test'][f'{a} - {b}'] = dict(detectors=[a, b], file=file, n=len(test), channels=chs,
-                                          timed=[0, len(channels(dets[a]))], coincidences=int(both[a, b].sum()),
+                                          coincidences=int(both[a, b].sum()),
                                           dropped_no_crossing=dropped)
     with open(os.path.join(out, 'info.json'), 'w') as f:
         json.dump(info, f, indent=1)

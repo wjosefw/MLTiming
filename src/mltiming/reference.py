@@ -144,6 +144,14 @@ def plot(results, tofs, path):
     plt.close(fig)
 
 
+def test_set(out, t):
+    """A pair's test coincidences (N, M, 2): its two detectors' timed channels."""
+    x = np.load(os.path.join(out, t['file']))['data']
+    if x.ndim != 3 or x.shape[2] != 2:
+        raise ValueError(f"{out}: prepared by an older mltiming (test sets with copies): run `mltiming prepare` again")
+    return x
+
+
 def reference(out):
     """The LED and CFD references of every detector pair in a prepared dataset `out`; writes reference.json and
     reference.png there and returns the reference.json content."""
@@ -155,10 +163,9 @@ def reference(out):
     results, tofs = {}, {}
     for pair, t in info['test'].items():
         t0 = time.time()
-        x = np.load(os.path.join(out, t['file']))['data']
-        ka, kb = t['timed']
-        results[pair], tofs[pair] = reference_pair(np.asarray(x[:, :, ka], np.float64),
-                                                   np.asarray(x[:, :, kb], np.float64), ts)
+        x = test_set(out, t)
+        results[pair], tofs[pair] = reference_pair(np.asarray(x[:, :, 0], np.float64),
+                                                   np.asarray(x[:, :, 1], np.float64), ts)
         results[pair]['coincidences'] = len(x)
         print(f'{pair}: {len(x)} coincidences ({time.time() - t0:.0f} s)')
         for m, r in results[pair].items():

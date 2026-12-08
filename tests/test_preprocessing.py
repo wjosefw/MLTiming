@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-from mltiming.preprocessing import (apply_normalization, baseline_end, baseline_noise, copy_delay, crop_pulses, moments,
-                                    normalize, normalize_by_max, real_pairs, threshold_crossing, virtual_pairs,
+from mltiming.preprocessing import (apply_normalization, baseline_end, baseline_noise, copy_delay, crop_pulses,
+                                    make_pairs, moments, normalize, normalize_by_max, threshold_crossing,
                                     window_from_singles)
 
 from conftest import make_copies, make_pulses
@@ -43,9 +43,10 @@ def test_crop_rejects_pulses_without_crossing():
 
 
 def test_virtual_pairs_are_delayed_copies(pulses):
+    """A pulse paired with itself (virtual pairs)."""
     np.random.seed(0)
     _, edge = crop_pulses(pulses, 0.1, 8, 5)
-    pairs, labels = virtual_pairs(pulses, edge, 8, 5, time_step = 0.2, max_delay = 1.0)
+    pairs, labels = make_pairs(pulses, pulses, edge, 8, 5, time_step = 0.2, max_delay = 1.0)
     assert pairs.shape == (len(pulses), 13, 2)
     shifts = labels / 0.2
     np.testing.assert_allclose(shifts, np.round(shifts), atol = 1e-5)      # whole samples
@@ -131,7 +132,7 @@ def test_real_pair_labels_are_the_time_difference_of_the_members(delay_ns):
     np.random.seed(0)
     before, after = 4, 12
     _, edges = crop_pulses(x[0], 0.1, before, after)
-    pairs, labels = real_pairs(x[0], x[1], edges, before, after, 0.2, max_delay = 1.0, delay_ns = delay_ns)
+    pairs, labels = make_pairs(x[0], x[1], edges, before, after, 0.2, max_delay = 1.0, delay_ns = delay_ns)
     assert pairs.shape == (300, 16, 2) and labels.shape == (300,)
     times = [0.2 * threshold_crossing(pairs[:, :, k], 0.1) for k in (0, 1)]
     np.testing.assert_allclose(times[0] - times[1], labels, atol = 1e-4)
@@ -143,7 +144,7 @@ def test_real_pairs_with_the_copy_delay_alone_match_the_timed_crop():
     np.random.seed(0)
     x = make_copies(50, delay_ns = 0.6, noise = 0.0)             # 3 samples
     _, edges = crop_pulses(x[:, :, 0], 0.1, 8, 5)
-    pairs, labels = real_pairs(x[:, :, 0], x[:, :, 1], edges, 8, 5, 0.2, max_delay = 0.0, delay_ns = 0.6)
+    pairs, labels = make_pairs(x[:, :, 0], x[:, :, 1], edges, 8, 5, 0.2, max_delay = 0.0, delay_ns = 0.6)
     np.testing.assert_allclose(pairs[:, :, 0], pairs[:, :, 1], atol = 1e-5)
     np.testing.assert_allclose(labels, 0, atol = 1e-6)
 
