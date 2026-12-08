@@ -17,7 +17,7 @@ def pulses(onset, rng):
 
 
 def dataset(tmp_path, detectors, n=3000, seed=0):
-    """A prepared-dataset directory and its YAML; each timed channel jittered by SIGMA, copies are noise."""
+    """A prepared-dataset directory; each timed channel jittered by SIGMA, copies are noise."""
     rng = np.random.default_rng(seed)
     t0 = 60 + rng.uniform(0, 20, n)
     chs = [c for ch in detectors.values() for c in (ch if isinstance(ch, list) else [ch])]
@@ -31,13 +31,12 @@ def dataset(tmp_path, detectors, n=3000, seed=0):
     np.savez(out / f'test_{a}_{b}.npz', data=x, time_step=TS)
     test = {f'{a} - {b}': dict(detectors=[a, b], file=f'test_{a}_{b}.npz', n=n, channels=chs, timed=[0, ka])}
     json.dump(dict(time_step=TS, detectors=detectors, test=test), open(out / 'info.json', 'w'))
-    (tmp_path / 'dataset.yaml').write_text('out: out\n')
-    return str(tmp_path / 'dataset.yaml'), out
+    return out
 
 
 def test_known_ctr(tmp_path):
-    path, out = dataset(tmp_path, {'a': 0, 'b': 1})
-    R.run_reference(path)
+    out = dataset(tmp_path, {'a': 0, 'b': 1})
+    R.reference(str(out))
     r = json.load(open(out / 'reference.json'))['pairs']['a - b']
     for m in ('LED', 'CFD'):
         assert r[m]['ctr_held_out'] == pytest.approx(2.35482 * np.sqrt(2) * SIGMA * 1000, rel=0.1)
@@ -47,8 +46,8 @@ def test_known_ctr(tmp_path):
 
 def test_real_pairs_time_the_first_channel(tmp_path):
     """Detectors given as [timed, copy]: only the timed channels are used (the copies here are pure noise)."""
-    path, out = dataset(tmp_path, {'A': [0, 1], 'B': [2, 3]})
-    R.run_reference(path)
+    out = dataset(tmp_path, {'A': [0, 1], 'B': [2, 3]})
+    R.reference(str(out))
     res = json.load(open(out / 'reference.json'))
     assert res['pairs']['A - B']['LED']['ctr_held_out'] == pytest.approx(333, rel=0.1)
 

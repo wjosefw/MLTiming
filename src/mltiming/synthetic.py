@@ -4,13 +4,13 @@
 
 writes, with a known CTR (0.2 ns sampling, 0.1 ns jitter per detector: 333 ps for perfect timing):
 
-  coinc_{train,val,test}.npz  prepared coincidences of two detectors, (N, M, 2), max-normalised, with their time step
-                              recorded, and train.yaml (40 epochs):
-      mltiming train --config example_data/train.yaml --data example_data/coinc_train.npz --val-data example_data/coinc_val.npz
-      mltiming infer --checkpoint models/CNN_virtual_ch0 models/CNN_virtual_ch1 --data example_data/coinc_test.npz
-  events.npy, dataset.yaml    raw events of the same two detectors (amplitudes from a photopeak and a Compton
-                              continuum), for the dataset-file workflow:
-      mltiming run example_data/dataset.yaml
+  events.npy, experiment.yaml   raw events of two detectors (amplitudes from a photopeak and a Compton continuum)
+                                and their experiment file (40 epochs):
+      mltiming prepare example_data/experiment.yaml
+      mltiming train example_data/experiment.yaml
+      mltiming infer example_data/experiment.yaml
+  coinc_{train,val,test}.npz    coincidences of two detectors, (N, M, 2), max-normalised, with their time step
+                                recorded: the quickstart notebook's, for the Python functions
 """
 import os
 import sys
@@ -73,22 +73,19 @@ def make_events(n, sigma_ns = 0.1, m = 200, time_step = 0.2, seed = 0, photopeak
 def write_example(directory, n_train = 3000, n_val = 1000, n_test = 5000, n_events = 40000, time_step = 0.2,
                   sigma_ns = 0.1):
     """The example files in `directory` (module docstring): make_coincidences with a gradual foot (onset 2) and its
-    time step, train.yaml, make_events and its dataset.yaml. Returns the paths."""
+    time step, make_events and its experiment.yaml. Returns the paths."""
     os.makedirs(directory, exist_ok = True)
     paths = {}
     for k, (split, n) in enumerate((('train', n_train), ('val', n_val), ('test', n_test))):
         paths[split] = os.path.join(directory, f'coinc_{split}.npz')
         np.savez(paths[split], data = make_coincidences(n, sigma_ns, time_step = time_step, seed = 10 * k, onset = 2),
                  time_step = time_step)
-    paths['config'] = os.path.join(directory, 'train.yaml')
-    with open(paths['config'], 'w') as f:
-        f.write('# training settings of the example (`mltiming config` lists them all)\nepochs: 40\n')
     paths['events'] = os.path.join(directory, 'events.npy')
     np.save(paths['events'], make_events(n_events, sigma_ns, m = 500, time_step = time_step, seed = 40, onset = 2))   # 100 ns: the whole decay
-    paths['dataset'] = os.path.join(directory, 'dataset.yaml')
-    with open(paths['dataset'], 'w') as f:
-        f.write(f'data: events.npy\nout: prepared\ntime_step: {time_step:g}\ndetectors: {{A: 0, B: 1}}\n'
-                f'n_train: 3000\nn_val: 1000\nmodels: [CNN]\ntrain: {{epochs: 40}}\n')
+    paths['experiment'] = os.path.join(directory, 'experiment.yaml')
+    with open(paths['experiment'], 'w') as f:
+        f.write(f'# the example\'s experiment file (`mltiming config` lists every setting)\ndata: events.npy\nout: prepared\n'
+                f'time_step: {time_step:g}\ndetectors: {{A: 0, B: 1}}\nn_train: {n_train}\nn_val: {n_val}\nepochs: 40\n')
     return paths
 
 

@@ -1,8 +1,8 @@
-"""Settings: training (Config, from a YAML file: `mltiming config` prints the defaults), and the dataset file of
-`mltiming prepare / reference / run`.
+"""Settings: one experiment file (YAML; `mltiming config` prints it with every default) holds the data and their
+splits (DATASET_KEYS, read by mltiming.prepare) and the training settings, all flat.
 
-A training config holds the common settings (the Config fields) and the own settings of its model type and pair
-generator (their `settings`, e.g. num_neurons, copy_delay_ns), all flat in the YAML file. `plugins` lists Python files
+The training settings are the common ones (the Config fields) and the own settings of the model type and pair
+generator (their `settings`, e.g. num_neurons, copy_delay_ns). `plugins` lists Python files
 (relative to the YAML file) or modules to import first: model types and pair generators they register are then
 accepted as `model_type` and `pairs`, with their settings.
 """
@@ -160,8 +160,8 @@ def load_plugins(plugins, base = '.'):
 # Training config
 # ----------------------------------------------------------------------------------------------------------------------
 def load_config(path = None, warn_unused = True, **overrides):
-    """Config from the defaults, then the YAML file at `path` (if given), then the keyword overrides (None values are
-    ignored). Plugins are imported first; then every key is checked: unknown keys, wrong types or ranges, unknown model
+    """Config from the defaults, then the training settings of the experiment file at `path` (if given; its dataset
+    keys are load_experiment's), then the keyword overrides (None values are ignored). Plugins are imported first; then every key is checked: unknown keys, wrong types or ranges, unknown model
     types or pair generators, and what their own check finds, raise ValueError. A setting of another model type or
     pair generator given a non-default value is ignored with a warning (warn_unused)."""
     values = {}
@@ -171,7 +171,7 @@ def load_config(path = None, warn_unused = True, **overrides):
             loaded = yaml.safe_load(f) or {}
         if not isinstance(loaded, dict):
             raise ValueError(f'{where}expected a mapping of settings')
-        values.update(loaded)
+        values.update({k: v for k, v in loaded.items() if k not in DATASET_KEYS})     # the data's: load_experiment
     values.update({k: v for k, v in overrides.items() if v is not None})
     base = os.path.dirname(os.path.abspath(path)) if path else '.'
     plugins = load_plugins(values.pop('plugins', None) or [], base)
@@ -183,7 +183,7 @@ def load_config(path = None, warn_unused = True, **overrides):
     unknown = sorted(set(values) - set(FIELDS))
     if unknown:
         raise ValueError(f"{where}unknown config key(s): {', '.join(unknown)}. Known: "
-                         f"{', '.join(sorted(set(FIELDS) | set(declared) | {'plugins'}))}.")
+                         f"{', '.join(sorted(set(FIELDS) | set(declared) | set(DATASET_KEYS) | {'plugins'}))}.")
     for k, v in values.items():
         values[k] = check_range(k, typed(k, v, FIELDS[k], where), where)
     for k, v in settings.items():
@@ -233,30 +233,28 @@ def for_detectors(cfg, n):
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-# The dataset file of `mltiming prepare / reference / run`: what the data are (prepare.py), and what to train on them
+# The experiment file: the data and their splits (mltiming.prepare), then the training settings, all flat in one file
 # ----------------------------------------------------------------------------------------------------------------------
-DATASET_KEYS = {'data': str, 'out': str, 'time_step': float, 'detectors': dict,
-                'gate': dict, 'gate_fwhm': float, 'photopeak_search': dict, 'n_events': int, 'n_train': int,
-                'n_val': int, 'threshold': float, 'baseline_samples': int}
-RUN_KEYS = {'models': (list, str), 'pairs': (list, str), 'train': dict, 'plugins': list}
+DATASET_KEYS = {'data': str, 'out': str, 'detectors': dict, 'gate': dict, 'gate_fwhm': float, 'photopeak_search': dict,
+                'n_events': int, 'n_train': int, 'n_val': int}
 
 
-def read_dataset_file(path):
-    """The dataset YAML file as a dict: keys and types checked, its paths (data, out) relative to the file made
-    absolute, and `yaml` its own path. ValueError on keys that are neither DATASET_KEYS nor RUN_KEYS, or of the
-    wrong type."""
+def load_experiment(path):
+    """(exp, cfg) of the experiment file at `path`: exp its dataset keys (DATASET_KEYS, types checked; `data` and `out`
+    relative to the file made absolute; `yaml` the file's own path), cfg its training Config (load_config). ValueError
+    on a missing `data`, `out` or `time_step`, and on whatever load_config finds."""
+    cfg = load_config(path)
     with open(path) as f:
-        cfg = yaml.safe_load(f) or {}
-    if not isinstance(cfg, dict):
-        raise ValueError(f'{path}: expected a mapping of dataset keys')
-    kinds = {**DATASET_KEYS, **RUN_KEYS}
-    unknown = sorted(set(cfg) - set(kinds))
-    if unknown:
-        raise ValueError(f"{path}: unknown key(s) {', '.join(unknown)}. Known: {', '.join(kinds)}.")
-    cfg = {k: check_range(k, typed(k, v, kinds[k], f'{path}: '), f'{path}: ') for k, v in cfg.items()}
+        raw = yaml.safe_load(f) or {}
+    where = f'{path}: '
+    exp = {k: check_range(k, typed(k, raw[k], kind, where), where) for k, kind in DATASET_KEYS.items() if k in raw}
+    for k in ('data', 'out'):
+        if not exp.get(k):
+            raise ValueError(f'{where}`{k}` is required')
+    if cfg.time_step is None:
+        raise ValueError(f'{where}`time_step` is required: the sampling step of the data (ns)')
     here = os.path.dirname(os.path.abspath(path))
     for k in ('data', 'out'):
-        if cfg.get(k):
-            cfg[k] = os.path.join(here, os.path.expanduser(cfg[k]))
-    cfg['yaml'] = os.path.abspath(path)
-    return cfg
+        exp[k] = os.path.join(here, os.path.expanduser(exp[k]))
+    exp['yaml'] = os.path.abspath(path)
+    return exp, cfg

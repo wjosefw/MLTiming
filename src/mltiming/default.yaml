@@ -1,8 +1,28 @@
-# MLTiming training settings (`mltiming config` prints this file). Save it, edit it and pass it with
-# `mltiming train --config my.yaml`; any key left out keeps its default.
+# MLTiming experiment file: the data, their splits and the training settings, all in one file (`mltiming config`
+# prints this one). Save it, edit it, and run
+#   mltiming prepare experiment.yaml     # the data -> training singles and test coincidences
+#   mltiming train experiment.yaml       # one model per detector
+#   mltiming infer experiment.yaml       # the CTR table: LED, CFD and the network
+# Any key left out keeps its default; a mistyped key or value stops the command with its name.
 
-# Data
-time_step: null           # sampling step of the data (ns): required here unless the .npz data files record it
+# Data: one NumPy array (N events, M samples, C channels), positive, baseline-subtracted pulses
+data: run.npy             # required: .npy, or .npz with the array under 'data' (relative to this file)
+out: prepared             # required: where everything is written (relative to this file)
+time_step: null           # required: sampling step of the data (ns)
+detectors: null           # {name: channel}, e.g. {A: 0, B: 1}; real pairs {A: [0, 1], B: [2, 3]} (timed, copy).
+                          # Default: every channel (ch0, ch1, ...)
+baseline_samples: null    # samples of baseline at the start of each record, where the noise is measured. Left empty:
+                          # the first 40 ns, ending 8 ns before the edge (needs >= 10 samples). Set it for records
+                          # with a short pre-trigger.
+
+# Energy gate and splits (mltiming prepare). Coincidences: events with two detectors in their gates. Each detector's
+# first n_train coincidences are its training singles, the next n_val its validation; the rest are the test set.
+n_train: 15000
+n_val: 5000
+n_events: null            # use only the first events of the array (default all)
+gate: null                # {name: [lo, hi]} in pulse area (the record's integral); default: the fitted photopeak
+gate_fwhm: 1.0            # width of the fitted gate, in photopeak FWHM
+photopeak_search: null    # {name: [lo, hi]}: where to look for the photopeak (default: the highest-energy clear peak)
 
 # Training pairs: virtual (two delayed copies of each pulse; one record per detector) or real (the detector's signal
 # recorded twice, e.g. split with a cable delay; two records per detector: the timed channel, then its copy)
@@ -18,9 +38,6 @@ threshold: 0.1            # crop reference: crossing of this fraction of the max
 before_ns: null           # kept before the crossing (8 samples on the paper's LaBr3 data at 0.2 ns)
 after_ns: null            # kept after it (5 samples there)
 max_delay_ns: null        # max random delay of each pair member (1.0 ns there)
-baseline_samples: null    # samples of baseline at the start of each record, where the noise is measured. Left empty:
-                          # the first 40 ns, ending 8 ns before the edge (needs >= 10 samples). Set it for records
-                          # with a short pre-trigger.
 
 # Model: CNN, MLPWAVE (MLP on the crop), MLP (on moments) or KAN (on moments)
 model_type: CNN
@@ -35,5 +52,5 @@ batch_size: 32
 epochs: 750
 learning_rate: 1.0e-5
 
-# Python files (relative to this file) or modules that register more model types or pair generators
+# Python files (relative to this file) or modules that add model types or pair generators
 plugins: []

@@ -1,9 +1,8 @@
-"""LED and CFD reference CTRs of a prepared dataset: what a network has to beat on the same coincidences.
+"""LED and CFD reference CTRs of a prepared dataset (`mltiming infer` computes them): what a network has to beat on the
+same coincidences.
 
-    mltiming reference dataset.yaml
-
-Reads `out/info.json` and each detector pair's test coincidences `out/test_{a}_{b}.npz` (mltiming prepare's output; the
-YAML's `out`) and times them on each detector's timed channel with the package's classical methods:
+Reads `out/info.json` and each detector pair's test coincidences `out/test_{a}_{b}.npz` (mltiming prepare's output)
+and times them on each detector's timed channel with the package's classical methods:
   LED  mltiming.traditional.leading_edge_time at one level for both detectors, LED_LEVELS (fractions of the maximum:
        the pulses are max-normalised, so this is a constant-fraction leading edge)
   CFD  mltiming.traditional.cfd_time, one (fraction, delay) for both detectors over CFD_FRACTIONS x whole-sample
@@ -12,8 +11,7 @@ CTR = mltiming.analysis.coincidence_resolution of t_a - t_b (the FWHM of its Gau
 
 Settings are chosen on the even-numbered coincidences and the CTR is reported on the odd ones (held out): picking
 the best of many settings on the events it is reported on flatters it (CFD's two-parameter grid by 2-3 ps on the
-DRS4 and cable data). The CTR on all events, with the setting chosen on half of them, is given too, for comparison
-with `mltiming infer`, which uses every event. One level per detector instead of a shared one gained nothing held out
+DRS4 and cable data). The CTR on all events, with the setting chosen on half of them, is given too. One level per detector instead of a shared one gained nothing held out
 on those data (2026-12-07), so the settings are shared.
 
 Output in `out`: reference.json (settings, CTRs, the full scans) and reference.png (the scans, the held-out TOF).
@@ -25,7 +23,6 @@ import time
 import numpy as np
 
 from .analysis import coincidence_resolution
-from .config import read_dataset_file
 from .preprocessing import threshold_crossing
 from .traditional import cfd_time, leading_edge_time
 
@@ -33,14 +30,6 @@ LED_LEVELS = np.round(np.arange(0.02, 0.401, 0.01), 2)
 CFD_FRACTIONS = np.round(np.arange(0.02, 0.501, 0.02), 2)
 CFD_DELAYS = 24          # number of whole-sample delays, evenly spaced from 1 sample to twice the rise
 RISE_FROM = 0.02         # the rise of the median pulse: from this fraction of its maximum to the maximum
-
-
-def output_dir(path):
-    """The `out` directory of a dataset YAML (relative to the YAML, as mltiming prepare reads it)."""
-    cfg = read_dataset_file(path)
-    if not cfg.get('out'):
-        raise ValueError(f'{path}: no `out` (the directory mltiming prepare writes)')
-    return cfg['out']
 
 
 def ctr(tof):
@@ -183,8 +172,3 @@ def reference(out):
     plot(results, tofs, os.path.join(out, 'reference.png'))
     print('Saved', os.path.join(out, 'reference.json'), 'and reference.png')
     return res
-
-
-def run_reference(path):
-    """`mltiming reference`: the references of the dataset YAML at path."""
-    return reference(output_dir(path))

@@ -118,7 +118,7 @@ def test_config_errors(coincidences, tmp_path):
     path, _ = coincidences
     with pytest.raises(ValueError, match='time_step'):
         P.load_dataset(write_yaml(tmp_path, data=str(path), out='out'))
-    with pytest.raises(ValueError, match='unknown key'):
+    with pytest.raises(ValueError, match='unknown config key'):
         P.load_dataset(write_yaml(tmp_path, data=str(path), out='out', time_step=0.2, gates={}))
     with pytest.raises(ValueError, match='channel 5'):
         P.load_dataset(write_yaml(tmp_path, data=str(path), out='out', time_step=0.2, detectors={'a': 5}))

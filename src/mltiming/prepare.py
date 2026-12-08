@@ -1,7 +1,7 @@
-"""Prepare a new dataset: raw multi-channel waveforms in, the files `mltiming train`, `mltiming reference` and
-`mltiming infer` read out. One YAML file describes the dataset; no code per dataset.
+"""Prepare the data of an experiment file: raw multi-channel waveforms in, the files `mltiming train` and
+`mltiming infer` read out. No code per dataset.
 
-    mltiming prepare dataset.yaml
+    mltiming prepare experiment.yaml
 
 Steps:
   1. events    an (N, M, C) array of events x samples x channels: .npy (memory-mapped) or .npz (key 'data'), with
@@ -21,10 +21,10 @@ Steps:
 
 Output (`out:`): {detector}_train.npz, {detector}_val.npz ((N, M), or (N, M, 2) for real pairs), test_{a}_{b}.npz per
 detector pair (N, M, C) with the two detectors' channels (a's, then b's), each with its `time_step` recorded (so no command needs it again), energy.png
-(spectra, photopeak fits, gates) and info.json (every setting as used, the photopeaks, the counts). The commands to
-train and evaluate are printed at the end.
+(spectra, photopeak fits, gates) and info.json (every setting as used, the photopeaks, the counts).
 
-YAML keys (only `data`, `out` and `time_step` are required):
+Its keys of the experiment file (only `data`, `out` and `time_step` are required; the training settings are
+mltiming.config's):
   data, out, time_step (ns)
   detectors           {name: channel} or, for real pairs, {name: [timed, copy]}; channels from 0. Default: every
                       channel (ch0, ch1, ...)
@@ -32,10 +32,9 @@ YAML keys (only `data`, `out` and `time_step` are required):
   gate_fwhm           measured gate width in photopeak FWHM (default 1.0)
   photopeak_search    {name: [lo, hi]}: where to look for the photopeak (default: the highest-energy clear peak)
   n_events, n_train, n_val   (default: all, 15000, 5000)
-  threshold           0.1 (also the crop threshold of the models trained by `mltiming run`)
+  threshold           0.1 (pulses that never cross it are dropped; also the training crop's reference)
   baseline_samples    samples of baseline at the start of each record (default: found from the pulses; set it for a
-                      short pre-trigger); also used by the models trained by `mltiming run`
-plus, for `mltiming run`, what to train: models, pairs, train (see mltiming.pipeline).
+                      short pre-trigger); also the training's
 """
 import itertools
 import json
@@ -43,7 +42,7 @@ import os
 
 import numpy as np
 
-from .config import read_dataset_file
+from .config import load_experiment
 from .preprocessing import normalize_by_max, threshold_crossing
 
 GATE_FWHM = 1.0                   # measured gate width in photopeak FWHM (the past follow-up datasets: 1)
@@ -151,12 +150,10 @@ def open_events(path):
 
 
 def load_dataset(path):
-    """The dataset YAML, completed with the defaults (module docstring); its run keys (models, pairs, train) are left
-    as they are. Returns (cfg, events)."""
-    cfg = read_dataset_file(path)
-    for k in ('data', 'out', 'time_step'):
-        if cfg.get(k) is None:
-            raise ValueError(f'{path}: `{k}` is required')
+    """The dataset keys of the experiment file at `path`, completed with the defaults (module docstring), with the
+    time step, threshold and baseline_samples of its training settings. Returns (cfg, events)."""
+    exp, train = load_experiment(path)
+    cfg = dict(exp, time_step=train.time_step, threshold=train.threshold, baseline_samples=train.baseline_samples)
     x = open_events(cfg['data'])
     nch = x.shape[2]
     dets = cfg.get('detectors') or {f'ch{c}': c for c in range(nch)}
@@ -171,7 +168,7 @@ def load_dataset(path):
     gate = cfg.get('gate')
     if gate is not None and not isinstance(gate, dict):
         raise ValueError(f'{path}: `gate` is {{detector: [lo, hi]}} (leave it out to measure it)')
-    for k, v in (('gate_fwhm', GATE_FWHM), ('n_train', 15000), ('n_val', 5000), ('threshold', 0.1)):
+    for k, v in (('gate_fwhm', GATE_FWHM), ('n_train', 15000), ('n_val', 5000)):
         cfg.setdefault(k, v)
     return cfg, x
 
@@ -328,27 +325,14 @@ def plot_spectra(E, gates, peaks, path):
 
 def next_steps(cfg, info):
     """The commands that follow, for this dataset."""
-    out, yml = os.path.relpath(cfg['out']), os.path.relpath(cfg['yaml'])
-    dets = list(info['detectors'])
-    real = isinstance(next(iter(info['detectors'].values())), list)
-    lines = []
-    if 'test' in info:
-        lines += [f'mltiming run {yml}     # all of it: LED / CFD reference, training (models, pairs, train), CTR table',
-                  '# or step by step:', f'mltiming reference {yml}     # the LED / CFD CTRs to beat']
-    else:
-        lines.append('# one detector: training singles only (mltiming run and reference need two detectors)')
-    for d in dets:
-        lines.append(f'mltiming train --data {out}/{d}_train.npz --val-data {out}/{d}_val.npz --name CNN_virtual_{d}'
-                     + (' --channels 0' if real else ''))
-    for t in info.get('test', {}).values():
-        a, b = t['detectors']
-        lines.append(f'mltiming infer --checkpoint models/CNN_virtual_{a} models/CNN_virtual_{b} --data {out}/{t["file"]}'
-                     + (f' --channels {t["timed"][0]} {t["timed"][1]}' if real else ''))
-    return '\n'.join(lines)
+    yml = os.path.relpath(cfg['yaml'])
+    if 'test' not in info:
+        return f'mltiming train {yml}     # one detector: training singles only, no coincidences to time'
+    return f'mltiming train {yml}     # one model per detector\nmltiming infer {yml}     # the CTR table: LED, CFD, network'
 
 
 def run_prepare(path):
-    """`mltiming prepare`: prepare the dataset of the YAML file at path and print what follows."""
+    """`mltiming prepare`: prepare the data of the experiment file at path and print what follows."""
     cfg, x = load_dataset(path)
     info = prepare(cfg, x)
     summary(info)
