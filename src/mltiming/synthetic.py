@@ -9,8 +9,8 @@ writes, with a known CTR (0.2 ns sampling, 0.1 ns jitter per detector: 333 ps fo
       mltiming prepare example_data/experiment.yaml
       mltiming train example_data/experiment.yaml
       mltiming infer example_data/experiment.yaml
-  coinc_{train,val,test}.npz    coincidences of two detectors, (N, M, 2), max-normalised, with their time step
-                                recorded: the quickstart notebook's, for the Python functions
+  coinc_{train,val,test}.npz    coincidences of two detectors, (N, M, 2), max-normalised: the quickstart notebook's,
+                                for the Python functions
 """
 import os
 import sys
@@ -72,14 +72,13 @@ def make_events(n, sigma_ns = 0.1, m = 200, time_step = 0.2, seed = 0, photopeak
 
 def write_example(directory, n_train = 3000, n_val = 1000, n_test = 5000, n_events = 40000, time_step = 0.2,
                   sigma_ns = 0.1):
-    """The example files in `directory` (module docstring): make_coincidences with a gradual foot (onset 2) and its
-    time step, make_events and its experiment.yaml. Returns the paths."""
+    """The example files in `directory` (module docstring): make_coincidences with a gradual foot (onset 2),
+    make_events and its experiment.yaml. Returns the paths."""
     os.makedirs(directory, exist_ok = True)
     paths = {}
     for k, (split, n) in enumerate((('train', n_train), ('val', n_val), ('test', n_test))):
         paths[split] = os.path.join(directory, f'coinc_{split}.npz')
-        np.savez(paths[split], data = make_coincidences(n, sigma_ns, time_step = time_step, seed = 10 * k, onset = 2),
-                 time_step = time_step)
+        np.savez(paths[split], data = make_coincidences(n, sigma_ns, time_step = time_step, seed = 10 * k, onset = 2))
     paths['events'] = os.path.join(directory, 'events.npy')
     np.save(paths['events'], make_events(n_events, sigma_ns, m = 500, time_step = time_step, seed = 40, onset = 2))   # 100 ns: the whole decay
     paths['experiment'] = os.path.join(directory, 'experiment.yaml')

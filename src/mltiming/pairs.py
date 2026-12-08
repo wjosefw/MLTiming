@@ -54,7 +54,7 @@ class Pairs:
                always concern the timed record.
       redraw   True to draw new training pairs every epoch (validation pairs are drawn once)
       settings its own config keys and their defaults, stored in the checkpoint metadata (read with self.setting)
-      per_detector  settings that may be given as one value per detector (a list, split by the command line)
+      per_detector  settings that may be given as one value per detector (a list, split by config.for_detectors)
 
     and, if it needs to, draw() (default: make_pairs of the timed record and its copy, the copy `delay_ns` later);
     fit() if it measures what it needs on the training pulses; check(cfg) (a classmethod)

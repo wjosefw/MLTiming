@@ -63,14 +63,6 @@ def test_train_save_and_predict(tmp_path, model_type):
     np.testing.assert_allclose(predict(str(tmp_path / 'm.pt'), delayed) - times, 4 * 0.2, atol = 1e-6)
 
 
-def test_checkpoint_without_extension_still_loads(tmp_path):
-    train_model(make_pulses(200), make_pulses(50, seed = 1), Config(time_step = 0.2, epochs = 1), name = 'm',
-                output_dir = str(tmp_path), figures_dir = str(tmp_path), device = torch.device('cpu'))
-    (tmp_path / 'm.pt').rename(tmp_path / 'm')          # the format saved before MLTiming 0.1
-    model, metadata = load_checkpoint(str(tmp_path / 'm'))
-    assert metadata['model_type'] == 'CNN'
-
-
 def test_time_of_flight_with_shared_and_separate_checkpoints(tmp_path):
     a, b = make_pulses(200, seed = 1), make_pulses(200, decay = 12.0, seed = 2)
     train_model(a, make_pulses(50, seed = 3), Config(time_step = 0.2, epochs = 1), name = 'a', output_dir = str(tmp_path),

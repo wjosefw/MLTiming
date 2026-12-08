@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from mltiming.data import check_pulses, load_array, load_detectors, select_channel
+from mltiming.data import check_pulses, load_array, load_detectors
 
 from conftest import make_pulses
 
@@ -30,16 +30,6 @@ def test_load_array_npz(tmp_path):
     assert load_array(str(tmp_path / 'x.npz')).shape == (2, 3)
     with pytest.raises(KeyError):
         load_array(str(tmp_path / 'x.npz'), key = 'pulses')
-
-
-def test_select_channel():
-    x = np.zeros((4, 5, 3))
-    assert select_channel(x, 2).shape == (4, 5)
-    assert select_channel(np.zeros((4, 5))).shape == (4, 5)
-    with pytest.raises(ValueError):
-        select_channel(x)
-    with pytest.raises(ValueError):
-        select_channel(x, 3)
 
 
 def test_check_pulses():

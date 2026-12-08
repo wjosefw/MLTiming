@@ -38,19 +38,6 @@ def as_channels(data):
     raise ValueError(f"Expected pulses of shape (N, M) or (N, M, C), got {data.shape}.")
 
 
-def select_channel(data, channel = None):
-    """One detector's pulses (N, M): `data` itself if it is (N, M), else its channel `channel`
-    (required when the data has several channels)."""
-    data = as_channels(data)
-    if data.shape[2] == 1 and channel in (None, 0):
-        return data[:, :, 0]
-    if channel is None:
-        raise ValueError(f"The data has {data.shape[2]} channels: choose one (channel 0 to {data.shape[2] - 1}).")
-    if not 0 <= channel < data.shape[2]:
-        raise ValueError(f"Channel {channel} does not exist: the data has {data.shape[2]} channel(s).")
-    return data[:, :, channel]
-
-
 @dataclass
 class Detector:
     label: str          # 'ch{k}' for channel k of a multi-channel file, the file name for a one-detector file

@@ -13,12 +13,10 @@ from .preprocessing import crop_pulses, model_features, threshold_crossing
 
 
 def _checkpoint_paths(path):
-    """(weights, metadata) paths of a checkpoint given as 'name', 'name.pt' or 'name.json'.
-    Checkpoints saved before MLTiming 0.1 have no extension on the weights file."""
+    """(weights, metadata) paths of a checkpoint given as 'name', 'name.pt' or 'name.json'."""
     path = str(path)
     stem = path[:-3] if path.endswith('.pt') else path[:-5] if path.endswith('.json') else path
-    weights = f'{stem}.pt' if os.path.isfile(f'{stem}.pt') else stem
-    return weights, f'{stem}.json'
+    return f'{stem}.pt', f'{stem}.json'
 
 
 def load_checkpoint(path, device = 'cpu'):

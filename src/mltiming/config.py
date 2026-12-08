@@ -18,7 +18,7 @@ import yaml
 
 @dataclass
 class Config:
-    time_step: float = None           # sampling step of the data (ns); required (a .npz file can record it)
+    time_step: float = None           # sampling step of the data (ns); required
     pairs: str = 'virtual'            # how training pairs are made (mltiming.pairs): virtual, real, or a registered one
     # Crop and pair delays: None (default) measures them on each detector's training pulses
     # (preprocessing.window_from_singles); values (ns) override
@@ -159,11 +159,11 @@ def load_plugins(plugins, base = '.'):
 # ----------------------------------------------------------------------------------------------------------------------
 # Training config
 # ----------------------------------------------------------------------------------------------------------------------
-def load_config(path = None, warn_unused = True, **overrides):
+def load_config(path = None, **overrides):
     """Config from the defaults, then the training settings of the experiment file at `path` (if given; its dataset
     keys are load_experiment's), then the keyword overrides (None values are ignored). Plugins are imported first; then every key is checked: unknown keys, wrong types or ranges, unknown model
     types or pair generators, and what their own check finds, raise ValueError. A setting of another model type or
-    pair generator given a non-default value is ignored with a warning (warn_unused)."""
+    pair generator given a non-default value is ignored with a warning."""
     values = {}
     where = f'{path}: ' if path else ''
     if path is not None:
@@ -193,8 +193,7 @@ def load_config(path = None, warn_unused = True, **overrides):
     cfg = Config(**values, settings = settings, plugins = plugins)
     for spec in components(cfg):
         spec.check(cfg)
-    if warn_unused:
-        warn_unused_settings(settings, components(cfg), where)
+    warn_unused_settings(settings, components(cfg), where)
     return cfg
 
 
@@ -212,8 +211,7 @@ def warn_unused_settings(settings, specs, where = ''):
 def require_time_step(cfg):
     """cfg.time_step; ValueError if it is not set."""
     if cfg.time_step is None:
-        raise ValueError('time_step is not set: give the sampling step of your data (ns) in the config (time_step), '
-                         "or record it in the .npz data files ('time_step').")
+        raise ValueError('time_step is not set: give the sampling step of your data (ns) in the config (time_step).')
     return cfg.time_step
 
 

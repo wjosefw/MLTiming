@@ -1,4 +1,4 @@
-"""Pulse preprocessing: peak normalisation, threshold crossing, cropping, virtual and real pairs, moments.
+"""Pulse preprocessing: peak normalisation, threshold crossing, cropping, training pairs, moments.
 
 Pulses are arrays of shape (N, M): N events of M samples, positive, baseline-subtracted and
 normalised to their maximum (see `normalize_by_max`). Real pairs need a second record of the same
