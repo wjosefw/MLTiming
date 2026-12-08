@@ -118,7 +118,7 @@ offset, fit = coincidence_resolution(tof)
 print(f'CTR {1000 * fit.fwhm:.1f} ps')
 ```
 
-The [quickstart notebook](notebooks/quickstart.ipynb) goes through the same steps on synthetic coincidences, with plots of the crop and the virtual pairs, and compares MLTiming with leading-edge (LED) and constant-fraction (CFD) discrimination on the same test events.
+The [usage guide](docs/mltiming_guide.pdf) (PDF) covers every command, setting and common error. The [quickstart notebook](notebooks/quickstart.ipynb) goes through the same steps on synthetic coincidences, with plots of the crop and the virtual pairs, and compares MLTiming with leading-edge (LED) and constant-fraction (CFD) discrimination on the same test events.
 
 ### One model per detector, or one shared model
 
@@ -175,7 +175,7 @@ The names are then accepted as `model_type` and `pairs`, their settings as confi
 | [src/mltiming/](src/mltiming/) | the package: `preprocessing` (normalisation, crop, virtual and real pairs), `pairs` (the pair generators), `models` (the networks and model types), `training`, `inference`, `analysis` (Gaussian fits, CTR), `traditional` (LED, CFD), `data` (loading, detectors), `config` (the experiment file, plugins), `default.yaml` (every setting at its default), `prepare` (raw waveforms to singles and coincidences), `experiment` (`train` and `infer` on an experiment file), `reference` (LED / CFD), `cli`, `synthetic` (example data) |
 | [notebooks/](notebooks/) | `quickstart`: training, timing and the LED / CFD comparison on synthetic data |
 | [tests/](tests/) | `pytest`, on synthetic pulses |
-| [docs/](docs/) | figures |
+| [docs/](docs/) | [mltiming_guide.pdf](docs/mltiming_guide.pdf), the usage guide (built by `make_guide.py`); figures |
 
 The code exactly as published with the paper, including the notebooks that prepared the lab's full dataset (not distributed) and computed its LED / CFD reference, and the earlier approaches it compared (mean-pulse alignment, fixed-window and threshold methods), are in the git tag [`paper-2026`](https://github.com/wjosefw/MLTiming/tree/paper-2026).
 

@@ -22,7 +22,7 @@ Steps:
 
 Output (`out:`): {detector}_train.npz, {detector}_val.npz ((N, M), or (N, M, 2) [timed, copy] for detectors given as
 [timed, copy]), test_{a}_{b}.npz per detector pair (N, M, 2) with the two detectors' timed channels (a's, then b's),
-each with its `time_step` recorded (so no command needs it again), energy.png
+each with its `time_step`, energy.png
 (spectra, photopeak fits, gates) and info.json (every setting as used, the photopeaks, the counts).
 
 Its keys of the experiment file (only `data`, `out`, `time_step` and `pairs` are required; the training settings are
