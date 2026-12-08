@@ -22,6 +22,7 @@ from . import reference as R
 from .analysis import SUB_SAMPLE_CTR, suspicious_ctr
 from .config import for_detectors, load_experiment
 from .data import same_time_step
+from .pairs import pair_type
 
 
 def prepared(exp, cfg):
@@ -34,6 +35,10 @@ def prepared(exp, cfg):
     if not same_time_step(info['time_step'], cfg.time_step):
         raise ValueError(f"the data in {exp['out']} were prepared at {info['time_step']:g} ns, the file says "
                          f'time_step {cfg.time_step:g}: run `mltiming prepare` again')
+    if (not info.get('detectors_given', True)
+            and pair_type(info.get('pairs', 'virtual')).recorded_copy != pair_type(cfg.pairs).recorded_copy):
+        raise ValueError(f"the data in {exp['out']} were prepared for {info['pairs']} pairs, which read the channels "
+                         f"as other detectors than {cfg.pairs} pairs: run `mltiming prepare` again")
     return info
 
 

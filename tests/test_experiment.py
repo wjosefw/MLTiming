@@ -79,7 +79,7 @@ def test_commands_in_order(tmp_path):
         main(['infer', path])
     with pytest.raises(SystemExit, match='prepared at 0.2 ns'):
         main(['train', write_yaml(tmp_path, **{**BASE, 'time_step': 0.4})])
-    with pytest.raises(SystemExit, match=r'\[timed, copy\]'):
+    with pytest.raises(SystemExit, match='prepared for virtual pairs'):      # the channels would be other detectors
         main(['train', write_yaml(tmp_path, **BASE, pairs='real', copy_delay_ns=1.0)])
     with pytest.raises(SystemExit, match='--output goes with --data'):
         main(['infer', path, '--output', 'x.npz'])

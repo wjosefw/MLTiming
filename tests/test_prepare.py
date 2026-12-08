@@ -92,6 +92,22 @@ def test_real_pairs_layout(tmp_path):
     assert np.load(tmp_path / 'out' / 'test_A_B.npz')['data'].shape[1:] == (M, 2) and t['channels'] == [0, 2]
 
 
+def test_pairs_say_what_the_channels_are(tmp_path):
+    """Without `detectors`: virtual pairs, every channel is a detector; real pairs, the channels in twos (timed, copy)."""
+    x = np.zeros((10, M, 4), np.float32)
+    np.save(tmp_path / 'four.npy', x)
+    np.save(tmp_path / 'three.npy', x[:, :, :3])
+    base = dict(out='out', time_step=0.2)
+    det = lambda **k: P.load_dataset(write_yaml(tmp_path, **base, **k))[0]['detectors']
+    assert det(data='four.npy') == {'ch0': 0, 'ch1': 1, 'ch2': 2, 'ch3': 3}
+    assert det(data='four.npy', pairs='real', copy_delay_ns=1.0) == {'ch0': [0, 1], 'ch2': [2, 3]}
+    assert det(data='four.npy', pairs='real', copy_delay_ns=1.0, detectors={'A': [1, 0]}) == {'A': [1, 0]}
+    with pytest.raises(ValueError, match='in twos'):
+        det(data='three.npy', pairs='real', copy_delay_ns=1.0)
+    with pytest.raises(ValueError, match='recorded copy'):
+        det(data='four.npy', pairs='real', copy_delay_ns=1.0, detectors={'A': 0, 'B': 2})
+
+
 def test_only_positive_baseline_subtracted_pulses(coincidences, tmp_path):
     """Negative pulses, or records with an offset (raw ADC counts), are refused with what to do."""
     _, x = coincidences

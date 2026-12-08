@@ -27,8 +27,9 @@ each with its `time_step` recorded (so no command needs it again), energy.png
 Its keys of the experiment file (only `data`, `out` and `time_step` are required; the training settings are
 mltiming.config's):
   data, out, time_step (ns)
-  detectors           {name: channel} or, for real pairs, {name: [timed, copy]}; channels from 0. Default: every
-                      channel (ch0, ch1, ...)
+  detectors           {name: channel} or {name: [timed, copy]}; channels from 0. Default, from `pairs`: virtual,
+                      every channel is a detector (ch0, ch1, ...); real, the channels in twos, timed then copy
+                      ((0, 1), (2, 3), ...: detectors ch0, ch2, ...)
   gate                {name: [lo, hi]} (default: measured)
   gate_fwhm           measured gate width in photopeak FWHM (default 1.0)
   photopeak_search    {name: [lo, hi]}: where to look for the photopeak (default: the highest-energy clear peak)
@@ -154,14 +155,32 @@ def load_dataset(path):
     """The dataset keys of the experiment file at `path`, completed with the defaults (module docstring), with the
     time step, threshold and baseline_samples of its training settings. Returns (cfg, events)."""
     exp, train = load_experiment(path)
-    cfg = dict(exp, time_step=train.time_step, threshold=train.threshold, baseline_samples=train.baseline_samples)
+    from .pairs import pair_type
+    cfg = dict(exp, time_step=train.time_step, threshold=train.threshold, baseline_samples=train.baseline_samples,
+               pairs=train.pairs)
     x = open_events(cfg['data'])
     nch = x.shape[2]
-    dets = cfg.get('detectors') or {f'ch{c}': c for c in range(nch)}
+    copies = pair_type(train.pairs).recorded_copy
+    cfg['detectors_given'] = bool(cfg.get('detectors'))
+    if cfg['detectors_given']:
+        dets = cfg['detectors']
+    elif copies:                       # real pairs: the channels go in twos, timed then copy
+        if nch % 2:
+            raise ValueError(f"{cfg['data']}: {nch} channel{'s' * (nch > 1)}, but {train.pairs} pairs read the channels "
+                             'in twos (timed, copy): '
+                             'give `detectors` ({name: [timed, copy]})')
+        dets = {f'ch{c}': [c, c + 1] for c in range(0, nch, 2)}
+    else:                              # every channel is a detector
+        dets = {f'ch{c}': c for c in range(nch)}
     cfg['detectors'] = {str(k): (list(v) if isinstance(v, (list, tuple)) else int(v)) for k, v in dets.items()}
     kinds = {isinstance(v, list) for v in cfg['detectors'].values()}
     if len(kinds) > 1:
         raise ValueError('detectors: all single channels, or all [timed, copy] pairs (real pairs)')
+    if copies and kinds != {True}:
+        raise ValueError(f'{train.pairs} pairs need each detector\'s recorded copy: detectors as {{name: [timed, copy]}}')
+    for name, ch in cfg['detectors'].items():
+        if isinstance(ch, list) and len(ch) != 2:
+            raise ValueError(f'detector {name}: {ch}: a detector is one channel, or [timed, copy]')
     for name, ch in cfg['detectors'].items():
         for c in (ch if isinstance(ch, list) else [ch]):
             if not 0 <= c < nch:
@@ -245,7 +264,7 @@ def prepare(cfg, x, figure=True):
         return p[ok], int((~ok).sum())
 
     info = dict(data=cfg['data'], events=n, samples=int(x.shape[1]), time_step=cfg['time_step'],
-                detectors=dets,
+                pairs=cfg.get('pairs', 'virtual'), detectors=dets, detectors_given=cfg.get('detectors_given', True),
                 gate={d: list(g) for d, g in gates.items()},
                 gate_source={d: 'given' if d in given else
                              f"measured: photopeak +- {cfg['gate_fwhm']:g} FWHM / 2" for d in dets},

@@ -10,7 +10,8 @@ data: run.npy             # required: .npy, or .npz with the array under 'data' 
 out: prepared             # required: where everything is written (relative to this file)
 time_step: null           # required: sampling step of the data (ns)
 detectors: null           # {name: channel}, e.g. {A: 0, B: 1}; real pairs {A: [0, 1], B: [2, 3]} (timed, copy).
-                          # Default: every channel (ch0, ch1, ...)
+                          # Default, from `pairs`: virtual, every channel is a detector (ch0, ch1, ...); real, the
+                          # channels go in twos, timed then copy ((0, 1), (2, 3), ...: ch0, ch2, ...)
 baseline_samples: null    # samples of baseline at the start of each record, where the noise is measured. Left empty:
                           # the first 40 ns, ending 8 ns before the edge (needs >= 10 samples). Set it for records
                           # with a short pre-trigger.
@@ -26,7 +27,8 @@ photopeak_search: null    # {name: [lo, hi]}: where to look for the photopeak (d
 
 # Training pairs: each pulse and a copy, each delayed by its own random whole number of samples. virtual: the copy is
 # the pulse itself (one channel per detector is enough); real: the copy is a second recording of the pulse (e.g. split
-# with a cable delay; detectors given as [timed, copy] channels). Switching needs no new `mltiming prepare`.
+# with a cable delay; detectors given as [timed, copy] channels). With the default detectors, `pairs` also decides
+# what the channels are (see detectors): switching it means `mltiming prepare` again.
 pairs: virtual
 copy_delay_ns: null       # real pairs (required): delay of the copy after the timed channel (ns, either sign), e.g.
                           # from the cable length; one value, or one per detector ([1.0, 1.0]). Training also measures
