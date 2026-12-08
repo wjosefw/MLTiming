@@ -25,10 +25,10 @@ def spectrum(n, rng):
 
 @pytest.fixture
 def coincidences(tmp_path):
-    """(N, M, 2) events, channel 1 negative-going."""
+    """(N, M, 2) events of two detectors, positive and baseline-subtracted."""
     rng = np.random.default_rng(0)
     n = 6000
-    x = np.stack([pulses(spectrum(n, rng), rng), -pulses(spectrum(n, rng), rng)], -1)
+    x = np.stack([pulses(spectrum(n, rng), rng), pulses(spectrum(n, rng), rng)], -1)
     path = tmp_path / 'run.npy'
     np.save(path, x)
     return path, x
@@ -43,7 +43,7 @@ def write_yaml(tmp_path, **keys):
 def test_energy_is_the_trapezoid_over_the_window():
     rng = np.random.default_rng(1)
     x = pulses(np.array([1.0, 0.5]), rng)[:, :, None]
-    e = P.energies(x, [1], [(10, 40)])[:, 0]
+    e = P.energies(x, [(10, 40)])[:, 0]
     for k in range(2):
         p = int(np.argmax(x[k, :, 0]))
         assert e[k] == pytest.approx(TRAPZ(x[k, p - 10:p + 41, 0].astype(np.float64)), rel=1e-6)
@@ -52,7 +52,7 @@ def test_energy_is_the_trapezoid_over_the_window():
 def test_measured_gate_is_on_the_photopeak():
     rng = np.random.default_rng(2)
     amp = spectrum(20000, rng)
-    e = P.energies(pulses(amp, rng)[:, :, None], [1], [(150, 500)])[:, 0]
+    e = P.energies(pulses(amp, rng)[:, :, None], [(150, 500)])[:, 0]
     ratio = np.median(e[np.abs(amp - 1) < 0.005])                    # area of a unit pulse
     gate, peak = P.measured_gate(e)
     assert peak['mean'] == pytest.approx(ratio, rel=0.005)
@@ -65,12 +65,11 @@ def test_prepare_two_detectors(coincidences, tmp_path):
     cfg, ev = P.load_dataset(write_yaml(tmp_path, data=str(path), out=str(tmp_path / 'out'), time_step=0.2,
                                        n_train=1000, n_val=200))
     info = P.prepare(cfg, ev, figure=False)
-    assert info['polarity'] == [1, -1] and info['polarity_source'] == 'measured'
     out = tmp_path / 'out'
     test, tr, va = np.load(out / 'test.npz')['data'], np.load(out / 'ch0_train.npz')['data'], np.load(out / 'ch0_val.npz')['data']
     assert test.shape[1:] == (M, 2) and tr.shape == (1000, M) and va.shape == (200, M)
     assert info['test']['n'] == len(test) and 0.17 < len(test) / len(x) < 0.25     # (0.6 x 0.76)^2 in both gates
-    assert np.allclose(np.median(test.max(1)), 1, atol=0.05) and (test[:, :, 1].max(1) > 0.5).all()   # positive
+    assert np.allclose(np.median(test.max(1)), 1, atol=0.05) and (test[:, :, 1].max(1) > 0.5).all()
     seen = {r.tobytes() for r in test[:, :, 0]}                                     # singles never in the test set
     assert not any(r.tobytes() in seen for r in np.concatenate([tr, va]))
     assert set(json.load(open(out / 'info.json'))) >= {'gate', 'photopeak', 'test', 'ch0', 'ch1'}
@@ -89,6 +88,17 @@ def test_real_pairs_layout(tmp_path):
     info = P.prepare(cfg, ev, figure=False)
     assert np.load(tmp_path / 'out' / 'A_train.npz')['data'].shape == (500, M, 2)
     assert np.load(tmp_path / 'out' / 'test.npz')['data'].shape[1:] == (M, 4) and info['test']['channels'] == [0, 1, 2, 3]
+
+
+def test_only_positive_baseline_subtracted_pulses(coincidences, tmp_path):
+    """Negative pulses, or records with an offset (raw ADC counts), are refused with what to do."""
+    _, x = coincidences
+    for name, bad, match in (('neg', x * np.array([1, -1], np.float32), 'channel 1: the pulses look negative'),
+                             ('adc', (14000 - 3000 * x).astype(np.uint16), 'channel 0: the records do not start near zero')):
+        np.save(tmp_path / f'{name}.npy', bad)
+        cfg, ev = P.load_dataset(write_yaml(tmp_path, data=f'{name}.npy', out='out', time_step=0.2))
+        with pytest.raises(ValueError, match=match):
+            P.prepare(cfg, ev, figure=False)
 
 
 def test_only_numpy_events(coincidences, tmp_path):

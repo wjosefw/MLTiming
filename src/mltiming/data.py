@@ -83,10 +83,10 @@ def load_detectors(paths, channels = None, pairs = 'virtual'):
 
     Virtual pairs (one record per detector): a (N, M) file is one detector; a (N, M, C) file gives its
     channels `channels` (all of them if None).
-    Real pairs (two records per detector, pairs = 'real'): a (N, M, C) file gives its channels
-    `channels` (all of them if None) read in pairs, timed channel then copy: (0, 1), (2, 3), ... by
-    default; e.g. channels [1, 0] times on channel 1 with channel 0 as its copy. A (N, M, 2) file
-    with the default channels is one detector.
+    Real pairs (two records per detector, pairs = 'real', or any pair generator with `records` > 1): a (N, M, C)
+    file gives its channels `channels` (all of them if None) read in groups, timed channel first: (0, 1), (2, 3),
+    ... by default; e.g. channels [1, 0] times on channel 1 with channel 0 as its copy. A (N, M, 2) file with the
+    default channels is one detector.
 
     Labels: 'ch{k}' for (timed) channel k of a multi-channel file ('{file}_ch{k}' if several files
     are given), the file name without extension for a one-detector file.
@@ -97,17 +97,19 @@ def load_detectors(paths, channels = None, pairs = 'virtual'):
     for path in paths:
         data = as_channels(load_array(path))
         stem = os.path.splitext(os.path.basename(path))[0]
-        if pair_type(pairs).records == 2:
+        k = pair_type(pairs).records
+        if k > 1:
             chans = list(range(data.shape[2]) if channels is None else channels)
-            if data.shape[2] < 2 or len(chans) % 2:
-                raise ValueError(f"{path}: real pairs need two channels per detector (timed, copy); the file has "
-                                 f"{data.shape[2]} channel(s), channels {chans}.")
-            for k in chans:
-                select_channel(data, k)                                   # range check
-            for t, c in zip(chans[::2], chans[1::2]):
-                one = data.shape[2] == 2 and channels is None
+            if data.shape[2] < k or len(chans) % k:
+                raise ValueError(f"{path}: {pairs} pairs need {k} channels per detector (the timed one first); the file "
+                                 f"has {data.shape[2]} channel(s), channels {chans}.")
+            for c in chans:
+                select_channel(data, c)                                   # range check
+            for g in range(0, len(chans), k):
+                t = chans[g]
+                one = data.shape[2] == k and channels is None
                 label = stem if one else (f'ch{t}' if len(paths) == 1 else f'{stem}_ch{t}')
-                detectors.append(Detector(label, data[:, :, [t, c]]))
+                detectors.append(Detector(label, data[:, :, chans[g:g + k]]))
             continue
         if data.shape[2] == 1:
             detectors.append(Detector(stem, data[:, :, 0]))

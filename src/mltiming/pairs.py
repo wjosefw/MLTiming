@@ -10,9 +10,9 @@ package:
   real     the pulse and its second recording (e.g. the signal split through a cable), each delayed further; two
            records per detector, (N, M, 2): the timed channel, then its copy
 
-Others are added with `register_pairs` (a subclass with its own `name`), and are then accepted wherever `pairs` is:
-the config, `mltiming train`, train_model. Their checkpoints are ordinary checkpoints: inference does not depend on
-how the model was trained.
+Others are added with `register_pairs` (a subclass with its own `name`), from Python or a config's `plugins`, and
+are then accepted wherever `pairs` is, with their own settings. Their checkpoints are ordinary checkpoints: inference
+does not depend on how the model was trained.
 """
 import warnings
 
@@ -51,14 +51,26 @@ class Pairs:
       records  pulse records per detector: 1, pulses (N, M); 2, the timed channel and its copy (N, M, 2). The crop,
                the window and the timing always concern the timed record.
       redraw   True to draw new training pairs every epoch (validation pairs are drawn once)
+      settings its own config keys and their defaults, stored in the checkpoint metadata (read with self.setting)
+      per_detector  settings that may be given as one value per detector (a list, split by the command line)
 
-    and implements draw(); fit() if it measures settings on the training pulses. The instance holds the config
-    (`cfg`, with time_step and threshold), the crop (`before`, `after`, samples around the edge sample),
-    `max_delay` (ns) and `label` (the model's name, for messages).
+    and implements draw(); fit() if it measures what it needs on the training pulses; check(cfg) (a classmethod)
+    to reject settings before any work is done. The instance holds the config (`cfg`, with time_step and threshold),
+    the crop (`before`, `after`, samples around the edge sample), `max_delay` (ns) and `label` (the model's name, for
+    messages).
     """
     name = None
     records = 1
     redraw = False
+    settings = {}
+    per_detector = ()
+
+    @classmethod
+    def check(cls, cfg):
+        pass
+
+    def setting(self, name):
+        return self.cfg.setting(name)
 
     def __init__(self, cfg, before, after, max_delay, label = 'model'):
         self.cfg, self.before, self.after, self.max_delay, self.label = cfg, before, after, max_delay, label
@@ -89,14 +101,23 @@ class VirtualPairs(Pairs):
 
 @register_pairs
 class RealPairs(Pairs):
-    """The pulse and its copy, each delayed further (preprocessing.real_pairs). The copy delay is the config's
-    copy_delay_ns (required); fit measures it at COPY_DELAY_LEVELS and warns if the data disagree with it."""
+    """The pulse and its copy, each delayed further (preprocessing.real_pairs). copy_delay_ns (required): the delay
+    of the copy after the timed channel (ns, either sign), e.g. from the cable length; one value, or one per detector.
+    fit measures it at COPY_DELAY_LEVELS and warns if the data disagree with it."""
     name = 'real'
     records = 2
+    settings = {'copy_delay_ns': None}
+    per_detector = ('copy_delay_ns',)
+
+    @classmethod
+    def check(cls, cfg):
+        v = cfg.setting('copy_delay_ns')
+        for x in (v if isinstance(v, (list, tuple)) else [v]):
+            _copy_delay(x)
 
     def fit(self, train_pulses):
         cfg, name = self.cfg, self.label
-        self.delay_ns = delay_ns = _copy_delay(cfg.copy_delay_ns)
+        self.delay_ns = delay_ns = _copy_delay(self.setting('copy_delay_ns'))
         timed, copies = train_pulses[:20000, :, 0], train_pulses[:20000, :, 1]
         measured = {f: copy_delay(timed, copies, cfg.time_step, f) for f in COPY_DELAY_LEVELS}
         values = np.array(list(measured.values()))
@@ -134,5 +155,8 @@ def _copy_delay(value):
         value = value[0]
     if value is None:
         raise ValueError('Real pairs need copy_delay_ns: the delay of the copy after the timed channel (ns, either '
-                         'sign), e.g. from the cable length.')
-    return float(value)
+                         'sign), e.g. from the cable length; one value, or one per detector.')
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f'copy_delay_ns must be a number of ns (got {value!r})') from None

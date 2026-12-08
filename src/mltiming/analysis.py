@@ -108,6 +108,7 @@ def plot_gaussian(array, shift, nbins = 51, label = ' ', range = 0.8, limit = 1,
 
 RANGE_FWHM = 2.5   # coincidence_resolution fits the peak +- this many FWHM (+- 0.6 ns at the paper's 240 ps)
 MIN_INSIDE = 0.5   # a fit is the CTR only if this share of the events is within +- FWHM of its peak (Gaussian: 98 %)
+SUB_SAMPLE_CTR = 0.1   # a CTR below this fraction of the sampling step is flagged: times locked to the sampling grid
 
 
 def coincidence_resolution(tof, nbins = 51, range = None):

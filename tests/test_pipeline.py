@@ -61,11 +61,16 @@ def test_one_model_type_then_another(dataset):
 
 
 def test_run_config_errors(dataset):
+    """Every setting is checked before any step runs."""
     base = dict(data='run.npy', out='out', time_step=0.2)
-    for extra, match in [(dict(models=['RNN']), 'unknown model type'), (dict(pairs=['splice']), 'pairs must be one of'),
-                         (dict(train={'time_step': 0.1}), 'time step'), (dict(train={'threshold': 0.2}), 'threshold'), (dict(train={'epochz': 1}), 'Unknown config'),
-                         (dict(pairs=['real']), r'\[timed, copy\]')]:
-        with pytest.raises(ValueError, match=match):
-            RUN.run_config(write_yaml(dataset, **base, **extra))
+    for extra, match in [(dict(models=['RNN']), 'model_type must be one of'), (dict(pairs=['splice']), 'pairs must be one of'),
+                         (dict(train={'time_step': 0.1}), 'time step'), (dict(train={'threshold': 0.2}), 'threshold'),
+                         (dict(train={'epochz': 1}), 'unknown config key'), (dict(train={'epochs': 'many'}), 'epochs must be'),
+                         (dict(time_step='0.2ns'), 'time_step must be a number'), (dict(detectors=[0, 1]), 'detectors must be'),
+                         (dict(pairs=['real']), r'\[timed, copy\]'), (dict(detectors={'A': 0}), 'one detector'),
+                         (dict(plugins=['missing.py']), 'no file')]:
+        with pytest.raises((ValueError, FileNotFoundError), match=match):
+            RUN.run_config(write_yaml(dataset, **{**base, **extra}))
     with pytest.raises(ValueError, match='copy_delay_ns'):
-        RUN.run_config(write_yaml(dataset, **base, detectors={'A': [0, 1]}, pairs=['real']))
+        RUN.run_config(write_yaml(dataset, **base, detectors={'A': [0, 1], 'B': [1, 0]}, pairs=['real']))
+    assert not (dataset / 'out').exists()

@@ -242,9 +242,10 @@ def window_from_singles(pulses, time_step, threshold = 0.1, n_max = 20000):
 
 
 def model_features(x, metadata):
-    """What the model reads from crops or pairs x (N, F) or (N, F, 2): x itself for CNN / MLPWAVE, its
-    normalised moments for MLP / KAN (with the normalisation params stored in metadata)."""
-    if metadata['model_type'] in ('CNN', 'MLPWAVE'):
+    """What the model reads from crops or pairs x (N, F) or (N, F, 2), by its model type's `features`: x itself
+    ('crop'), or its normalised moments ('moments', with the normalisation params stored in metadata)."""
+    from .models import model_type
+    if model_type(metadata['model_type']).features == 'crop':
         return x
     single = x.ndim == 2
     m = moments(x[:, :, None] if single else x, order = metadata['moments_order'])

@@ -1,12 +1,16 @@
 """Synthetic scintillation-like pulses: to try MLTiming without data, and for its tests.
 
-    python -m mltiming.synthetic example_data      # coinc_{train,val,test}.npz, 0.2 ns, known CTR
+    python -m mltiming.synthetic example_data
 
-The example files hold coincidences of two detectors, (N, M, 2), max-normalised, with their time step recorded
-(`time_step` in the .npz), so `mltiming train` and `mltiming infer` need no --time-step:
+writes, with a known CTR (0.2 ns sampling, 0.1 ns jitter per detector: 333 ps for perfect timing):
 
-    mltiming train --data example_data/coinc_train.npz --val-data example_data/coinc_val.npz --epochs 40
-    mltiming infer --checkpoint Trained_Models/CNN_ch0 Trained_Models/CNN_ch1 --data example_data/coinc_test.npz
+  coinc_{train,val,test}.npz  prepared coincidences of two detectors, (N, M, 2), max-normalised, with their time step
+                              recorded, and train.yaml (40 epochs):
+      mltiming train --config example_data/train.yaml --data example_data/coinc_train.npz --val-data example_data/coinc_val.npz
+      mltiming infer --checkpoint models/CNN_virtual_ch0 models/CNN_virtual_ch1 --data example_data/coinc_test.npz
+  events.npy, dataset.yaml    raw events of the same two detectors (amplitudes from a photopeak and a Compton
+                              continuum), for the dataset-file workflow:
+      mltiming run example_data/dataset.yaml
 """
 import os
 import sys
@@ -55,15 +59,36 @@ def make_coincidences(n, sigma_ns = 0.1, m = 200, time_step = 0.2, seed = 0, **s
                      for k in range(2)], axis = -1)
 
 
-def write_example(directory, n_train = 3000, n_val = 1000, n_test = 5000, time_step = 0.2, sigma_ns = 0.1):
-    """coinc_{train,val,test}.npz in `directory`: make_coincidences with a gradual foot (onset 2) and its time step.
-    Returns the paths."""
+def make_events(n, sigma_ns = 0.1, m = 200, time_step = 0.2, seed = 0, photopeak = 0.6, resolution = 0.1, **shape):
+    """Raw events of two detectors (N, M, 2), as make_coincidences but not normalised: each pulse scaled by its
+    amplitude, from a photopeak (a share `photopeak` of the events, at 1, Gaussian of FWHM `resolution`) or a flat
+    Compton continuum (0.1 to 0.75), each detector on its own. Positive and baseline-subtracted, as prepare wants."""
+    rng = np.random.default_rng(seed + 100)
+    x = make_coincidences(n, sigma_ns, m, time_step, seed, **shape)
+    peak = rng.random((n, 2)) < photopeak
+    amp = np.where(peak, rng.normal(1, resolution / 2.35482, (n, 2)), rng.uniform(0.1, 0.75, (n, 2)))
+    return (x * amp[:, None, :]).astype(np.float32)
+
+
+def write_example(directory, n_train = 3000, n_val = 1000, n_test = 5000, n_events = 20000, time_step = 0.2,
+                  sigma_ns = 0.1):
+    """The example files in `directory` (module docstring): make_coincidences with a gradual foot (onset 2) and its
+    time step, train.yaml, make_events and its dataset.yaml. Returns the paths."""
     os.makedirs(directory, exist_ok = True)
     paths = {}
     for k, (split, n) in enumerate((('train', n_train), ('val', n_val), ('test', n_test))):
         paths[split] = os.path.join(directory, f'coinc_{split}.npz')
         np.savez(paths[split], data = make_coincidences(n, sigma_ns, time_step = time_step, seed = 10 * k, onset = 2),
                  time_step = time_step)
+    paths['config'] = os.path.join(directory, 'train.yaml')
+    with open(paths['config'], 'w') as f:
+        f.write('# training settings of the example (`mltiming config` lists them all)\nepochs: 40\n')
+    paths['events'] = os.path.join(directory, 'events.npy')
+    np.save(paths['events'], make_events(n_events, sigma_ns, time_step = time_step, seed = 40, onset = 2))
+    paths['dataset'] = os.path.join(directory, 'dataset.yaml')
+    with open(paths['dataset'], 'w') as f:
+        f.write(f'data: events.npy\nout: prepared\ntime_step: {time_step:g}\ndetectors: {{A: 0, B: 1}}\n'
+                f'n_test: 5000\nn_train: 3000\nn_val: 1000\nmodels: [CNN]\ntrain: {{epochs: 40}}\n')
     return paths
 
 
@@ -72,3 +97,4 @@ if __name__ == '__main__':
         sys.exit(__doc__)
     paths = write_example(sys.argv[1])
     print('Wrote', ', '.join(paths.values()), '(0.2 ns; CTR of perfect timing 333 ps)')
+    print(__doc__[__doc__.index('writes'):])

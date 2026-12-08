@@ -66,10 +66,10 @@ def test_load_detectors_real_pairs(real_pair_files, tmp_path):
     assert [d.label for d in swapped] == ['ch1'] and np.array_equal(swapped[0].pulses, data[:, :, [1, 0]])
     np.save(tmp_path / 'detA.npy', data[:, :, :2])                # one detector per file
     assert [d.label for d in load_detectors(str(tmp_path / 'detA.npy'), pairs = 'real')] == ['detA']
-    with pytest.raises(ValueError, match = 'two channels per detector'):
+    with pytest.raises(ValueError, match = '2 channels per detector'):
         load_detectors(real_pair_files['train'], channels = [0, 1, 2], pairs = 'real')
     np.save(tmp_path / 'single.npy', data[:, :, 0])
-    with pytest.raises(ValueError, match = 'two channels per detector'):
+    with pytest.raises(ValueError, match = '2 channels per detector'):
         load_detectors(str(tmp_path / 'single.npy'), pairs = 'real')
     # virtual pairs still see four detectors in the same file
     assert len(load_detectors(real_pair_files['train'])) == 4

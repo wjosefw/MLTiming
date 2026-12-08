@@ -4,19 +4,18 @@
     mltiming prepare dataset.yaml
 
 Steps:
-  1. events    an (N, M, C) array of events x samples x channels: .npy (memory-mapped) or .npz (key 'data').
-  2. polarity  +1 / -1 per channel, from the YAML; else measured (sign of the mean pulse's extremum).
-  3. baseline  `baseline: [first, last]` samples are averaged and subtracted per pulse; without it the data are taken
-               as baseline-subtracted (a warning if the records do not start near zero).
-  4. energy    the trapezoidal area of the pulse (polarity applied) from integration_window[0] samples before its
-               maximum to integration_window[1] after it, within the record (default [150, 500]).
-  5. gate      per detector [lo, hi] in that energy, from the YAML; else measured: the 511 keV photopeak, fitted as a
+  1. events    an (N, M, C) array of events x samples x channels: .npy (memory-mapped) or .npz (key 'data'), with
+               positive, baseline-subtracted pulses (ValueError if a detector's channel looks negative, or its records
+               do not start near zero: flip the sign and subtract the baseline first).
+  2. energy    the trapezoidal area of the pulse from integration_window[0] samples before its maximum to
+               integration_window[1] after it, within the record (default [150, 500]).
+  3. gate      per detector [lo, hi] in that energy, from the YAML; else measured: the 511 keV photopeak, fitted as a
                Gaussian on a linear background, and the gate is its mean +- gate_fwhm x FWHM / 2 (default 1 FWHM wide).
-  6. splits    test = coincidences, events with every detector in its gate (time order, n_test of them, default
+  4. splits    test = coincidences, events with every detector in its gate (time order, n_test of them, default
                all); training singles of a detector = events with it in its gate but not in the test set (time
                order: n_train, then n_val; if fewer, split in that ratio; an error if a split would be empty). Real
                pairs: a detector is (timed channel, copy), gated on the timed one.
-  7. pulses    polarity applied, normalised by mltiming's normalize_by_max; pulses with no crossing of `threshold`
+  5. pulses    normalised by mltiming's normalize_by_max; pulses with no crossing of `threshold`
                (mltiming's crop reference) are dropped.
 
 Output (`out:`): {detector}_train.npz, {detector}_val.npz ((N, M), or (N, M, 2) for real pairs), test.npz (N, M, C) with
@@ -28,8 +27,6 @@ YAML keys (only `data`, `out` and `time_step` are required):
   data, out, time_step (ns)
   detectors           {name: channel} or, for real pairs, {name: [timed, copy]}; channels from 0. Default: every
                       channel (ch0, ch1, ...)
-  polarity            1, -1, or one per channel (default: measured)
-  baseline            [first, last] samples (default: none, the data are baseline-subtracted)
   integration_window  [before, after] samples, or one per channel (default [150, 500])
   gate                {name: [lo, hi]} (default: measured)
   gate_fwhm           measured gate width in photopeak FWHM (default 1.0)
@@ -40,7 +37,6 @@ plus, for `mltiming run`, what to train: models, pairs, train (see mltiming.pipe
 """
 import json
 import os
-import warnings
 
 import numpy as np
 
@@ -56,16 +52,14 @@ CHUNK = 20000                     # events per block
 # ----------------------------------------------------------------------------------------------------------------------
 # Energy and photopeak
 # ----------------------------------------------------------------------------------------------------------------------
-def energies(x, polarity, window, baseline=None):
-    """Pulse areas (n, C) of events x (n, M, C): polarity applied in float32, then the trapezoidal integral (float64, volts x samples) from window[c][0] samples before each pulse's maximum to
-    window[c][1] after it, within the record; float32. baseline: (first, last) samples averaged and subtracted first."""
+def energies(x, window):
+    """Pulse areas (n, C) of events x (n, M, C): the trapezoidal integral (float64, data units x samples) from
+    window[c][0] samples before each pulse's maximum to window[c][1] after it, within the record; float32."""
     x = np.asarray(x, np.float32)
     n, ns, nch = x.shape
     out = np.zeros((n, nch), np.float32)
     for c in range(nch):
-        z = (x[:, :, c] * np.float32(polarity[c])).astype(np.float64)
-        if baseline is not None:
-            z = z - z[:, baseline[0]:baseline[1] + 1].mean(1, keepdims=True)
+        z = x[:, :, c].astype(np.float64)
         area = np.zeros((n, ns))
         area[:, 1:] = np.cumsum((z[:, 1:] + z[:, :-1]) / 2, 1)
         peak = np.argmax(z, 1)
@@ -192,8 +186,6 @@ def load_dataset(path):
         for c in (ch if isinstance(ch, list) else [ch]):
             if not 0 <= c < nch:
                 raise ValueError(f'detector {name}: channel {c} does not exist (the data have {nch}, from 0)')
-    pol = cfg.get('polarity')
-    cfg['polarity'] = None if pol is None else [int(p) for p in per_channel(pol, nch)]
     win = cfg.get('integration_window', list(INTEGRATION_WINDOW))
     cfg['integration_window'] = [list(w) for w in per_channel(win, nch, pair=True)]
     gate = cfg.get('gate')
@@ -207,9 +199,24 @@ def load_dataset(path):
 # ----------------------------------------------------------------------------------------------------------------------
 # Preparation
 # ----------------------------------------------------------------------------------------------------------------------
-def measure_polarity(x, n=2000):
-    mean = np.asarray(x[:n], np.float64).mean(0)                                # (M, C)
-    return [1 if mean[:, c].max() >= -mean[:, c].min() else -1 for c in range(mean.shape[1])]
+BASELINE_TOLERANCE = 0.05   # records must start within this fraction of the pulse maximum of zero
+
+
+def check_input(x, chans, n=2000):
+    """ValueError unless the channels `chans` of events x hold positive, baseline-subtracted pulses (median over the
+    first n events: the maximum above minus the minimum, and the first 10 samples within BASELINE_TOLERANCE of the
+    maximum around zero)."""
+    first = np.asarray(x[:n], np.float64)
+    for c in chans:
+        p = first[:, :, c]
+        peak, low, lead = np.median(p.max(1)), np.median(p.min(1)), np.median(p[:, :10])
+        if abs(lead) > BASELINE_TOLERANCE * max(abs(peak), abs(low)):
+            raise ValueError(f'channel {c}: the records do not start near zero (median of the first 10 samples '
+                             f'{lead:.4g}, pulse maximum {peak:.4g}): MLTiming expects baseline-subtracted pulses. '
+                             'Subtract each record\'s baseline first.')
+        if -low > peak:
+            raise ValueError(f'channel {c}: the pulses look negative (median minimum {low:.4g}, maximum {peak:.4g}): '
+                             'MLTiming expects positive pulses. Flip their sign first.')
 
 
 def timed(ch):
@@ -227,20 +234,13 @@ def prepare(cfg, x, figure=True):
     os.makedirs(out, exist_ok=True)
     if cfg.get('n_events'):
         x = x[:cfg['n_events']]
-    n, nch = len(x), x.shape[2]
+    n = len(x)
     dets = cfg['detectors']
-    pol = cfg['polarity'] or measure_polarity(x)
-    base = cfg.get('baseline')
-    first = np.asarray(x[:2000], np.float64) * np.array(pol)[None, None, :]
-    lead = np.median(first[:, :10, :], (0, 1)) if base is None else 0
-    if base is None and np.any(np.abs(lead) > 0.05 * np.median(first.max(1), 0)):
-        warnings.warn(f'the records do not start near zero (median of the first samples {np.round(lead, 4).tolist()}): '
-                      'set `baseline: [first, last]` if they are not baseline-subtracted')
+    check_input(x, sorted({c for ch in dets.values() for c in channels(ch)}))
 
     # Energies of the timed channels, in blocks
     tch = [timed(ch) for ch in dets.values()]
-    E = np.concatenate([energies(np.asarray(x[i:i + CHUNK][:, :, tch]), [pol[c] for c in tch],
-                                 [cfg['integration_window'][c] for c in tch], base)
+    E = np.concatenate([energies(np.asarray(x[i:i + CHUNK][:, :, tch]), [cfg['integration_window'][c] for c in tch])
                         for i in range(0, n, CHUNK)])
     E = {d: E[:, k] for k, d in enumerate(dets)}
 
@@ -261,18 +261,13 @@ def prepare(cfg, x, figure=True):
     both = np.all([ing[d] for d in dets], axis=0) if len(dets) > 1 else np.zeros(n, bool)
 
     def load(idx, chs):
-        """Polarity applied, baseline removed, max-normalised pulses (n, M, len(chs)); those every channel times."""
-        p = np.asarray(x[idx][:, :, chs], np.float32) * np.array([pol[c] for c in chs], np.float32)
-        if base is not None:
-            p = p - p[:, base[0]:base[1] + 1].mean(1, keepdims=True)
-        p = normalize_by_max(p)
+        """Max-normalised pulses (n, M, len(chs)); those every channel times."""
+        p = normalize_by_max(np.asarray(x[idx][:, :, chs], np.float32))
         ok = np.all([np.isfinite(threshold_crossing(p[:, :, k], cfg['threshold'])) for k in range(len(chs))], axis=0)
         return p[ok], int((~ok).sum())
 
     info = dict(data=cfg['data'], events=n, samples=int(x.shape[1]), time_step=cfg['time_step'],
-                detectors=dets, polarity=[int(p) for p in pol],
-                polarity_source='given' if cfg['polarity'] else 'measured', baseline=base,
-                integration_window=cfg['integration_window'],
+                detectors=dets, integration_window=cfg['integration_window'],
                 gate={d: list(g) for d, g in gates.items()},
                 gate_source={d: 'given' if d in given else
                              f"measured: photopeak +- {cfg['gate_fwhm']:g} FWHM / 2" for d in dets},
@@ -308,7 +303,8 @@ def prepare(cfg, x, figure=True):
         if len(p) < nt + nv:
             print(f'{d}: only {len(p)} singles in the gate outside the test set ({nt} + {nv} asked): {k} training, '
                   f'{len(p) - k} validation')
-    json.dump(info, open(os.path.join(out, 'info.json'), 'w'), indent=1)
+    with open(os.path.join(out, 'info.json'), 'w') as f:
+        json.dump(info, f, indent=1)
     if figure:
         plot_spectra(E, gates, peaks, os.path.join(out, 'energy.png'))
     return info
@@ -316,10 +312,9 @@ def prepare(cfg, x, figure=True):
 
 def plot_spectra(E, gates, peaks, path):
     """Energy spectra with the photopeak fit and the gate."""
-    import matplotlib
-    matplotlib.use('Agg')
-    import matplotlib.pyplot as plt
-    fig, axes = plt.subplots(len(E), 1, figsize=(8, 2.6 * len(E)), squeeze=False)
+    from matplotlib.figure import Figure
+    fig = Figure(figsize=(8, 2.6 * len(E)))
+    axes = fig.subplots(len(E), 1, squeeze=False)
     for ax, d in zip(axes[:, 0], E):
         x, h = _histogram(E[d], SPECTRUM_BINS, None)
         ax.step(x, h, where='mid', color='0.3', lw=0.8)
@@ -335,7 +330,6 @@ def plot_spectra(E, gates, peaks, path):
     axes[-1, 0].set_xlabel('pulse area (data units x samples)')
     fig.tight_layout()
     fig.savefig(path, dpi=120)
-    plt.close(fig)
 
 
 def next_steps(cfg, info):
@@ -348,11 +342,11 @@ def next_steps(cfg, info):
     if 'test' in info:
         lines.append(f'mltiming reference {yml}     # the LED / CFD CTRs to beat')
     for d in dets:
-        lines.append(f'mltiming train --data {out}/{d}_train.npz --val-data {out}/{d}_val.npz --name CNN_{d}'
+        lines.append(f'mltiming train --data {out}/{d}_train.npz --val-data {out}/{d}_val.npz --name CNN_virtual_{d}'
                      + (' --channels 0' if real else ''))
     if 'test' in info and len(dets) == 2:
         ch = [info['test']['channels'].index(timed(info['detectors'][d])) for d in dets]
-        lines.append(f'mltiming infer --checkpoint Trained_Models/CNN_{dets[0]} Trained_Models/CNN_{dets[1]} '
+        lines.append(f'mltiming infer --checkpoint models/CNN_virtual_{dets[0]} models/CNN_virtual_{dets[1]} '
                      f'--data {out}/test.npz --channels {ch[0]} {ch[1]}')
     return '\n'.join(lines)
 
@@ -375,5 +369,4 @@ def summary(info):
               f"{info['in_gate'][d]} in the gate; {info[d]['train']} training, {info[d]['val']} validation singles")
     if 'test' in info:
         print(f"test: {info['test']['n']} coincidences ({info['coincidences']} in every gate)")
-    print(f"polarity {info['polarity']} ({info['polarity_source']})")
 

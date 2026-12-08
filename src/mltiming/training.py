@@ -10,12 +10,11 @@ import numpy as np
 import torch
 
 from . import __version__
-from .config import Config, check_pairs, require_time_step
+from .config import Config, components, require_time_step
 from .data import check_pulses
-from .models import CNN_MIN_POINTS, build_model, count_parameters
-from .pairs import pair_type
-from .preprocessing import (apply_normalization, model_features, moments, normalize, threshold_crossing,  # noqa: F401
-                            window_from_singles)
+from .models import build_model, count_parameters
+from .preprocessing import apply_normalization, model_features, moments, normalize, threshold_crossing, window_from_singles
+
 
 def set_seed(seed):
     """Seed Python's, numpy's and torch's random generators (and make cuDNN deterministic)."""
@@ -46,19 +45,17 @@ def make_loader(inputs, labels, batch_size = 32, shuffle = True):
 
 def plot_loss(train_loss, val_loss, path):
     """Save the log10 training and validation loss curves to path."""
-    import matplotlib
-    matplotlib.use('Agg')
-    import matplotlib.pyplot as plt
+    from matplotlib.figure import Figure
     epochs = np.arange(1, len(train_loss) + 1)
-    plt.figure(figsize = (10, 6))
-    plt.plot(epochs, np.log10(train_loss), label = 'Training loss', color = 'blue')
-    plt.plot(epochs, np.log10(val_loss), label = 'Validation loss', color = 'orange')
-    plt.xlabel('Epoch')
-    plt.ylabel('log10(loss)')
-    plt.legend()
-    plt.grid(True)
-    plt.savefig(path)
-    plt.close()
+    fig = Figure(figsize = (10, 6))
+    ax = fig.subplots()
+    ax.plot(epochs, np.log10(train_loss), label = 'Training loss', color = 'blue')
+    ax.plot(epochs, np.log10(val_loss), label = 'Validation loss', color = 'orange')
+    ax.set_xlabel('Epoch')
+    ax.set_ylabel('log10(loss)')
+    ax.legend()
+    ax.grid(True)
+    fig.savefig(path)
 
 
 def train_loop(model, optimizer, train_loader, val_loader, epochs, test_tensor = None, device = None,
@@ -134,28 +131,26 @@ def save_checkpoint(model, metadata, path):
 
 
 def build_metadata(cfg, before, after, max_delay, window = None, params = None, detectors = None):
-    """The checkpoint metadata of a model trained with config cfg: what build_model and inference need (model,
-    crop, time step, feature normalisation) and how it was trained. A pair generator's own entries (Pairs.fit) are
-    added to it by train_model."""
+    """The checkpoint metadata of a model trained with config cfg: what build_model and inference need (model type
+    and its settings, crop, time step, feature normalisation, plugins) and how it was trained (the pair generator and
+    its settings). What the pair generator measures (Pairs.fit) is added to it by train_model."""
+    model, pairs = components(cfg)
     return {
         'mltiming_version': __version__,
         'model_type': cfg.model_type,
-        'architecture': cfg.kan_architecture,
-        'num_neurons': cfg.num_neurons,
-        'moments_order': cfg.moments_order,
+        **cfg.own_settings(model),
         'time_step_ns': cfg.time_step,
         'crossing_threshold': cfg.threshold,
         'before_samples': before,
         'after_samples': after,
         'max_delay_ns': max_delay,
         'pairs': cfg.pairs,
-        'copy_delay_ns': None,
-        'copy_delay_measured_ns': None,
+        **cfg.own_settings(pairs),
         'window': 'measured' if window is not None else 'config',
         'baseline_noise': window['noise_sd'] if window is not None else None,
-        'normalization_method': cfg.normalization_method,
         'normalization_params_min': params[0].tolist() if params is not None else None,
         'normalization_params_max': params[1].tolist() if params is not None else None,
+        'plugins': cfg.plugins,
         'detectors': detectors,
         'shared': detectors is not None and len(detectors) > 1,
         'seed': cfg.seed,
@@ -163,37 +158,37 @@ def build_metadata(cfg, before, after, max_delay, window = None, params = None, 
     }
 
 
-def train_model(train_pulses, val_pulses, config = None, name = 'model', output_dir = 'Trained_Models',
-                figures_dir = 'figures', detectors = None, device = None, log_every = 10):
+def train_model(train_pulses, val_pulses, config = None, name = 'model', output_dir = 'models', figures_dir = None,
+                detectors = None, device = None, log_every = 10):
     """
     Train one MLTiming model on singles and save it.
 
     train_pulses, val_pulses: max-normalised pulses of one detector, or of several detectors concatenated (a
-    model shared by them; virtual pairs only). Virtual pairs (config.pairs = 'virtual'): (N, M). Real pairs
-    ('real'): (N, M, 2), the timed channel and its copy, row i the same event. Any other pair generator registered
-    in pairs.py: as many records as it declares. config: a Config (time_step required). detectors: labels of the
+    model shared by them). Virtual pairs (config.pairs = 'virtual'): (N, M). Real pairs ('real'): (N, M, 2), the
+    timed channel and its copy, row i the same event. Any other pair generator registered in pairs.py: as many
+    records as it declares. config: a Config (time_step required; load_config checks it). detectors: labels of the
     detectors the pulses come from, stored in the metadata. log_every: epochs between progress lines.
     Pulses that never cross the threshold are left out (with a message); fewer than half crossing is an error.
     The crop and the delays come from the config, or, where it leaves them unset (the default), from
     preprocessing.window_from_singles on the timed channel of train_pulses (for a shared model: on all its
-    detectors' pulses). Real pairs: the copy delay is config.copy_delay_ns (required, one value); it is also
-    measured on train_pulses at COPY_DELAY_LEVELS, stored in the metadata, and a warning is given if the two
-    disagree or the measured delay depends on the level.
+    detectors' pulses). The pair generator then measures what it needs on train_pulses (Pairs.fit; real pairs: the
+    copy delay, checked against copy_delay_ns).
 
-    Saves output_dir/name.pt and name.json, and figures_dir/name_{loss,val_delays,val_error}.png.
+    Saves output_dir/name.pt and name.json, and figures_dir (default output_dir/figures)/name_{loss,val_delays,
+    val_error}.png.
     Returns (model, metadata, history), history as train_loop's.
     """
     cfg = config or Config()
     require_time_step(cfg)
-    if cfg.model_type == 'KAN' and cfg.kan_architecture[0] != cfg.moments_order:
-        raise ValueError(f'The KAN reads {cfg.moments_order} moments (moments_order), but kan_architecture starts with '
-                         f'{cfg.kan_architecture[0]} inputs: make them equal.')
-    pair_cls = pair_type(check_pairs(cfg.pairs))
-    two = pair_cls.records == 2
+    spec, pair_cls = components(cfg)
+    for c in (spec, pair_cls):
+        c.check(cfg)
+    figures_dir = os.path.join(output_dir, 'figures') if figures_dir is None else figures_dir
+    two = pair_cls.records > 1
     for split, x in (('training', train_pulses), ('validation', val_pulses)):
-        if two and (np.ndim(x) != 3 or np.shape(x)[2] != 2):
-            raise ValueError(f'{cfg.pairs.capitalize()} pairs need two records per detector, (N, M, 2): the timed '
-                             f'channel and its copy. The {split} pulses have shape {np.shape(x)}.')
+        if two and (np.ndim(x) != 3 or np.shape(x)[2] != pair_cls.records):
+            raise ValueError(f'{cfg.pairs.capitalize()} pairs need {pair_cls.records} records per detector, (N, M, '
+                             f'{pair_cls.records}): the timed channel first. The {split} pulses have shape {np.shape(x)}.')
         if not two and np.ndim(x) != 2:
             raise ValueError(f'{cfg.pairs.capitalize()} pairs need one record per detector, (N, M). The {split} pulses '
                              f'have shape {np.shape(x)}: pick one channel, or set pairs to real for (N, M, 2) copies.')
@@ -210,10 +205,10 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     before = window['before'] if cfg.before_ns is None else cfg.before
     after = window['after'] if cfg.after_ns is None else cfg.after
     max_delay = window['max_delay_ns'] if cfg.max_delay_ns is None else cfg.max_delay_ns
-    if cfg.model_type == 'CNN' and before + after < CNN_MIN_POINTS:
-        print(f'{name}: the CNN needs at least {CNN_MIN_POINTS} samples; {CNN_MIN_POINTS - before - after} more '
-              'baseline samples added before the crossing (extra baseline does not hurt timing)', flush = True)
-        before = CNN_MIN_POINTS - after
+    if before + after < spec.min_points:
+        print(f'{name}: the {cfg.model_type} needs at least {spec.min_points} samples; {spec.min_points - before - after} '
+              'more baseline samples added before the crossing (extra baseline does not hurt timing)', flush = True)
+        before = spec.min_points - after
 
     # Pairs (pairs.py): measured on the training pulses, then drawn for training and validation
     generator = pair_cls(cfg, before, after, max_delay, name)
@@ -227,9 +222,10 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
           f'{before} + {after} samples, delays up to {max_delay:g} ns ({source})', flush = True)
 
     params = None
-    if cfg.model_type in ('MLP', 'KAN'):
-        train, params = normalize(moments(train, order = cfg.moments_order), method = cfg.normalization_method)
-        val = apply_normalization(moments(val, order = cfg.moments_order), params, method = cfg.normalization_method)
+    if spec.features == 'moments':
+        order, method = cfg.setting('moments_order'), cfg.setting('normalization_method')
+        train, params = normalize(moments(train, order = order), method = method)
+        val = apply_normalization(moments(val, order = order), params, method = method)
     metadata = build_metadata(cfg, before, after, max_delay, window, params, detectors)
     metadata.update(extra)
 
@@ -277,19 +273,17 @@ def _crossing(pulses, two, threshold, name):
 
 
 def _validation_figures(predicted, target, prefix):
-    import matplotlib
-    matplotlib.use('Agg')
-    import matplotlib.pyplot as plt
-    plt.figure()
-    plt.hist(predicted, bins = 51, alpha = 0.5, label = 'Predicted delays')
-    plt.hist(target, bins = 51, alpha = 0.5, label = 'Target delays')
-    plt.xlabel('Delay difference (ns)')
-    plt.legend()
-    plt.savefig(f'{prefix}_val_delays.png')
-    plt.close()
-    plt.figure()
-    plt.plot(target, predicted - target, 'b.', markersize = 1.5)
-    plt.xlabel('Target delay difference (ns)')
-    plt.ylabel('Prediction error (ns)')
-    plt.savefig(f'{prefix}_val_error.png')
-    plt.close()
+    from matplotlib.figure import Figure
+    fig = Figure()
+    ax = fig.subplots()
+    ax.hist(predicted, bins = 51, alpha = 0.5, label = 'Predicted delays')
+    ax.hist(target, bins = 51, alpha = 0.5, label = 'Target delays')
+    ax.set_xlabel('Delay difference (ns)')
+    ax.legend()
+    fig.savefig(f'{prefix}_val_delays.png')
+    fig = Figure()
+    ax = fig.subplots()
+    ax.plot(target, predicted - target, 'b.', markersize = 1.5)
+    ax.set_xlabel('Target delay difference (ns)')
+    ax.set_ylabel('Prediction error (ns)')
+    fig.savefig(f'{prefix}_val_error.png')

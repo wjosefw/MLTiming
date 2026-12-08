@@ -117,8 +117,6 @@ def reference_pair(pa, pb, ts):
 
 
 def plot(results, tofs, path):
-    import matplotlib
-    matplotlib.use('Agg')
     import matplotlib.pyplot as plt
 
     from mltiming.analysis import plot_coincidence
@@ -157,7 +155,8 @@ def plot(results, tofs, path):
 def reference(out):
     """The LED and CFD references of every detector pair in a prepared dataset `out`; writes reference.json and
     reference.png there and returns the reference.json content."""
-    info = json.load(open(os.path.join(out, 'info.json')))
+    with open(os.path.join(out, 'info.json')) as f:
+        info = json.load(f)
     if 'test' not in info:
         raise ValueError(f'{out}: no test set (mltiming prepare writes one for two or more detectors)')
     ts, chs = info['time_step'], info['test']['channels']
@@ -177,7 +176,8 @@ def reference(out):
                 print(f"  {m}: {s}; CTR {r['ctr_held_out']:.1f} +/- {r['err_held_out']:.1f} ps (held-out half), "
                       f"{r['ctr_all']:.1f} +/- {r['err_all']:.1f} ps (all events)")
     res = dict(time_step=ts, timed_channels={d: chs[k] for d, k in timed.items()}, pairs=results)
-    json.dump(res, open(os.path.join(out, 'reference.json'), 'w'), indent=1)
+    with open(os.path.join(out, 'reference.json'), 'w') as f:
+        json.dump(res, f, indent=1)
     plot(results, tofs, os.path.join(out, 'reference.png'))
     print('Saved', os.path.join(out, 'reference.json'), 'and reference.png')
     return res

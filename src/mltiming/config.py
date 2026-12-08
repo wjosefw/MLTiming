@@ -1,43 +1,37 @@
-"""Training settings: defaults here, overridden by a YAML file (configs/default.yaml) and command-line flags."""
+"""Settings: training (Config, from a YAML file: `mltiming config` prints the defaults), and the dataset file of
+`mltiming prepare / reference / run`.
+
+A training config holds the common settings (the Config fields) and the own settings of its model type and pair
+generator (their `settings`, e.g. num_neurons, copy_delay_ns), all flat in the YAML file. `plugins` lists Python files
+(relative to the YAML file) or modules to import first: model types and pair generators they register are then
+accepted as `model_type` and `pairs`, with their settings.
+"""
+import importlib
+import importlib.util
 import math
-from dataclasses import dataclass, field, fields
+import os
+from dataclasses import dataclass, field, fields, replace
 
 import yaml
 
 
 @dataclass
 class Config:
-    # Data
-    time_step: float = None           # sampling step of your data (ns); required: no default fits every digitiser
-
-    # Training pairs: 'virtual' (two delayed copies of each pulse; one pulse set per detector) or 'real' (the
-    # detector's signal recorded twice, e.g. split with a cable delay between the copies; two pulse sets per
-    # detector, (N, M, 2): the timed channel, then its copy)
-    pairs: str = 'virtual'
-    copy_delay_ns: object = None      # real pairs (required): delay of the copy after the timed channel (ns, either
-                                      # sign), e.g. from the cable length; one value for every detector, or a list
-                                      # with one per detector. Training also measures it and warns if they disagree.
-
-    # Crop and pair delays. None (default): measured on each detector's training pulses (of the timed channel)
-    # (preprocessing.window_from_singles: the crop keeps ~4 baseline samples before the pulse leaves the noise
-    # and ends at ~30 % of the edge; the delay keeps every copy's edge up to 5 %). Set them to override.
+    time_step: float = None           # sampling step of the data (ns); required (a .npz file can record it)
+    pairs: str = 'virtual'            # how training pairs are made (mltiming.pairs): virtual, real, or a registered one
+    # Crop and pair delays: None (default) measures them on each detector's training pulses
+    # (preprocessing.window_from_singles); values (ns) override
     threshold: float = 0.1            # crop reference: crossing of this fraction of the maximum
     before_ns: float = None           # kept before the crossing
     after_ns: float = None            # kept after it
     max_delay_ns: float = None        # max random delay of each pair member
-
-    # Model
-    model_type: str = 'CNN'           # CNN, MLPWAVE (MLP on the crop), MLP (on moments) or KAN (on moments)
-    num_neurons: int = 16             # MLP / MLPWAVE hidden layer width
-    moments_order: int = 3            # MLP / KAN inputs
-    kan_architecture: list = field(default_factory = lambda: [3, 5, 1, 1])
-    normalization_method: str = 'min-max'   # of the moments: 'min-max' or 'standardization'
-
-    # Training
+    model_type: str = 'CNN'           # mltiming.models: CNN, MLPWAVE, MLP, KAN, or a registered one
     seed: int = 42
     batch_size: int = 32
     epochs: int = 750
     learning_rate: float = 1e-5
+    settings: dict = field(default_factory = dict)   # given own settings of model types and pair generators
+    plugins: list = field(default_factory = list)    # imported before the config is checked (absolute paths, modules)
 
     @property
     def before(self):
@@ -49,58 +43,189 @@ class Config:
         """Crop samples from the edge sample on, if after_ns is set (None: measured at training)."""
         return None if self.after_ns is None else math.ceil(self.after_ns / require_time_step(self) - 1e-9)
 
+    def setting(self, name):
+        """An own setting of the model type or the pair generator: as given, else their default."""
+        if name in self.settings:
+            return self.settings[name]
+        for spec in components(self):
+            if name in spec.settings:
+                return spec.settings[name]
+        raise KeyError(f'{name} is not a setting of model type {self.model_type} or {self.pairs} pairs')
 
+    def own_settings(self, spec):
+        """{name: value} of every setting `spec` (a model type or pair generator) declares."""
+        return {k: self.settings.get(k, v) for k, v in spec.settings.items()}
+
+
+FIELDS = {f.name: f.type for f in fields(Config) if f.name not in ('settings', 'plugins')}
+
+
+def components(cfg):
+    """The config's model type and pair generator classes."""
+    from .models import model_type
+    from .pairs import pair_type
+    return model_type(cfg.model_type), pair_type(cfg.pairs)
+
+
+def declared_settings():
+    """{name: default} of the settings any registered model type or pair generator declares."""
+    from .models import MODELS
+    from .pairs import PAIRS
+    out = {}
+    for spec in list(MODELS.values()) + list(PAIRS.values()):
+        for k, v in spec.settings.items():
+            out.setdefault(k, v)
+    return out
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Types: YAML reads 1e-4 as a string, and a mistyped value should stop the run before any work is done
+# ----------------------------------------------------------------------------------------------------------------------
+def typed(name, value, kind, where = ''):
+    """value as `kind` (float, int, str, list, dict, or a tuple of them); None stays None. Numbers may come as numeric
+    strings (YAML's 1e-4). ValueError naming `where` and `name` otherwise."""
+    if value is None:
+        return None
+    kinds = kind if isinstance(kind, tuple) else (kind,)
+    for k in kinds:
+        if k is float and not isinstance(value, bool):
+            if isinstance(value, (int, float)):
+                return float(value)
+            if isinstance(value, str):
+                try:
+                    return float(value)
+                except ValueError:
+                    pass
+        elif k is int and not isinstance(value, bool):
+            if isinstance(value, int):
+                return value
+            if isinstance(value, float) and value.is_integer():
+                return int(value)
+            if isinstance(value, str) and value.strip().lstrip('-').isdigit():
+                return int(value)
+        elif k is list and isinstance(value, (list, tuple)):
+            return list(value)
+        elif k not in (float, int, list) and isinstance(value, k):
+            return value
+    names = {float: 'a number', int: 'a whole number', str: 'a string', list: 'a list', dict: 'a mapping {key: value}'}
+    raise ValueError(f"{where}{name} must be {' or '.join(names.get(k, k.__name__) for k in kinds)} (got {value!r})")
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Plugins
+# ----------------------------------------------------------------------------------------------------------------------
+_LOADED = {}
+
+
+def load_plugins(plugins, base = '.'):
+    """Import each plugin (a .py file, relative to `base`, or a module name) once. Returns their absolute paths or
+    module names, as Config.plugins keeps them."""
+    out = []
+    for p in typed('plugins', plugins, list) or []:
+        p = typed('plugins entry', p, str)
+        if p.endswith('.py'):
+            path = os.path.abspath(os.path.join(base, os.path.expanduser(p)))
+            if path not in _LOADED:
+                if not os.path.isfile(path):
+                    raise FileNotFoundError(f'plugin {p}: no file {path}')
+                spec = importlib.util.spec_from_file_location(f'mltiming_plugin_{len(_LOADED)}', path)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                _LOADED[path] = module
+            out.append(path)
+        else:
+            importlib.import_module(p)
+            out.append(p)
+    return out
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Training config
+# ----------------------------------------------------------------------------------------------------------------------
 def load_config(path = None, **overrides):
-    """Config from defaults, then the YAML file at `path` (if given), then the keyword overrides
-    (None values are ignored). Unknown keys raise ValueError."""
+    """Config from the defaults, then the YAML file at `path` (if given), then the keyword overrides (None values are
+    ignored). Plugins are imported first; then every key is checked: unknown keys, wrong types, unknown model types
+    or pair generators, and what their own check finds, raise ValueError."""
     values = {}
+    where = f'{path}: ' if path else ''
     if path is not None:
         with open(path) as f:
-            values.update(yaml.safe_load(f) or {})
+            loaded = yaml.safe_load(f) or {}
+        if not isinstance(loaded, dict):
+            raise ValueError(f'{where}expected a mapping of settings')
+        values.update(loaded)
     values.update({k: v for k, v in overrides.items() if v is not None})
-    known = {f.name for f in fields(Config)}
-    unknown = sorted(set(values) - known)
+    base = os.path.dirname(os.path.abspath(path)) if path else '.'
+    plugins = load_plugins(values.pop('plugins', None) or [], base)
+    declared = declared_settings()
+    settings = dict(values.pop('settings', None) or {})
+    for k in list(values):
+        if k not in FIELDS and k in declared:
+            settings[k] = values.pop(k)
+    unknown = sorted(set(values) - set(FIELDS))
     if unknown:
-        raise ValueError(f"Unknown config key(s): {', '.join(unknown)}. Known: {', '.join(sorted(known))}.")
-    check_pairs(values.get('pairs', Config.pairs))
-    return Config(**values)
+        raise ValueError(f"{where}unknown config key(s): {', '.join(unknown)}. Known: "
+                         f"{', '.join(sorted(set(FIELDS) | set(declared) | {'plugins'}))}.")
+    for k, v in values.items():
+        values[k] = typed(k, v, FIELDS[k], where)
+    for k, v in settings.items():
+        default = declared.get(k)
+        if default is not None and not isinstance(default, (list, tuple)):
+            settings[k] = typed(k, v, float if isinstance(default, float) else type(default), where)
+    cfg = Config(**values, settings = settings, plugins = plugins)
+    for spec in components(cfg):
+        spec.check(cfg)
+    return cfg
 
 
 def require_time_step(cfg):
     """cfg.time_step; ValueError if it is not set."""
     if cfg.time_step is None:
-        raise ValueError('time_step is not set: give the sampling step of your data (ns) in the config '
-                         '(time_step) or with --time-step.')
+        raise ValueError('time_step is not set: give the sampling step of your data (ns) in the config (time_step), '
+                         "or record it in the .npz data files ('time_step').")
     return cfg.time_step
 
 
-def check_pairs(pairs):
-    """pairs, if a pair generator is registered under it (pairs.py: 'virtual', 'real', or one added with
-    register_pairs); ValueError otherwise."""
-    from .pairs import pair_type
-    pair_type(pairs)
-    return pairs
+def for_detectors(cfg, n):
+    """n configs, one per detector: each per-detector setting of the model type and the pair generator given as a
+    list is split, one value each (ValueError if the list is not n long)."""
+    out = [dict(cfg.settings) for _ in range(n)]
+    for spec in components(cfg):
+        for k in spec.per_detector:
+            v = cfg.settings.get(k)
+            if isinstance(v, (list, tuple)):
+                if len(v) != n:
+                    raise ValueError(f'{k} has {len(v)} values for {n} detector(s): give one, or one per detector')
+                for s, x in zip(out, v):
+                    s[k] = x
+    return [replace(cfg, settings = s) for s in out]
 
 
+# ----------------------------------------------------------------------------------------------------------------------
 # The dataset file of `mltiming prepare / reference / run`: what the data are (prepare.py), and what to train on them
-DATASET_KEYS = ('data', 'out', 'time_step', 'detectors', 'polarity', 'baseline', 'integration_window', 'gate',
-                'gate_fwhm', 'photopeak_search', 'n_events', 'n_train', 'n_val', 'n_test', 'threshold')
-RUN_KEYS = ('models', 'pairs', 'train')
+# ----------------------------------------------------------------------------------------------------------------------
+DATASET_KEYS = {'data': str, 'out': str, 'time_step': float, 'detectors': dict, 'integration_window': list,
+                'gate': dict, 'gate_fwhm': float, 'photopeak_search': dict, 'n_events': int, 'n_train': int,
+                'n_val': int, 'n_test': int, 'threshold': float}
+RUN_KEYS = {'models': (list, str), 'pairs': (list, str), 'train': dict, 'plugins': list}
 
 
 def read_dataset_file(path):
-    """The dataset YAML file as a dict, its paths (data, out) relative to the file made absolute, and `yaml`
-    its own path. ValueError on keys that are neither DATASET_KEYS nor RUN_KEYS."""
-    import os
+    """The dataset YAML file as a dict: keys and types checked, its paths (data, out) relative to the file made
+    absolute, and `yaml` its own path. ValueError on keys that are neither DATASET_KEYS nor RUN_KEYS, or of the
+    wrong type."""
     with open(path) as f:
         cfg = yaml.safe_load(f) or {}
-    unknown = sorted(set(cfg) - set(DATASET_KEYS) - set(RUN_KEYS))
+    if not isinstance(cfg, dict):
+        raise ValueError(f'{path}: expected a mapping of dataset keys')
+    kinds = {**DATASET_KEYS, **RUN_KEYS}
+    unknown = sorted(set(cfg) - set(kinds))
     if unknown:
-        raise ValueError(f"{path}: unknown key(s) {', '.join(unknown)}. Known: {', '.join(DATASET_KEYS + RUN_KEYS)}.")
+        raise ValueError(f"{path}: unknown key(s) {', '.join(unknown)}. Known: {', '.join(kinds)}.")
+    cfg = {k: typed(k, v, kinds[k], f'{path}: ') for k, v in cfg.items()}
     here = os.path.dirname(os.path.abspath(path))
     for k in ('data', 'out'):
         if cfg.get(k):
             cfg[k] = os.path.join(here, os.path.expanduser(cfg[k]))
     cfg['yaml'] = os.path.abspath(path)
     return cfg
-
