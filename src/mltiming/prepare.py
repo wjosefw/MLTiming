@@ -7,15 +7,15 @@ Steps:
   1. events    an (N, M, C) array of events x samples x channels: .npy (memory-mapped) or .npz (key 'data'), with
                positive, baseline-subtracted pulses (ValueError if a detector's channel looks negative, or its records
                do not start near zero: flip the sign and subtract the baseline first).
-  2. energy    the trapezoidal area of the pulse from integration_window[0] samples before its maximum to
-               integration_window[1] after it, within the record (default [150, 500]).
+  2. energy    the trapezoidal area of the whole record.
   3. gate      per detector [lo, hi] in that energy, from the YAML; else measured: the 511 keV photopeak, fitted as a
                Gaussian on a linear background, and the gate is its mean +- gate_fwhm x FWHM / 2 (default 1 FWHM wide).
-  4. splits    test coincidences per detector pair: the events with both detectors in their gates, whatever the
-               others (time order, n_test of them per pair, default all); training singles of a detector = events
-               with it in its gate that are in none of its pairs' test sets (time order: n_train, then n_val; if
-               fewer, split in that ratio; an error if a split would be empty). Real pairs: a detector is (timed
-               channel, copy), gated on the timed one.
+  4. splits    coincidences: events with two detectors in their gates. Each detector's first n_train
+               coincidences (time order, with any other detector) are its training singles and the next n_val its
+               validation singles; every other coincidence of a pair is that pair's test set. Events with one
+               detector alone in its gate are not used (with one detector: its training and validation are the
+               first events in its gate, and there is no test set). Real pairs: a detector is (timed channel, copy),
+               gated on the timed one.
   5. pulses    normalised by mltiming's normalize_by_max; pulses with no crossing of `threshold`
                (mltiming's crop reference) are dropped.
 
@@ -28,11 +28,10 @@ YAML keys (only `data`, `out` and `time_step` are required):
   data, out, time_step (ns)
   detectors           {name: channel} or, for real pairs, {name: [timed, copy]}; channels from 0. Default: every
                       channel (ch0, ch1, ...)
-  integration_window  [before, after] samples, or one per channel (default [150, 500])
   gate                {name: [lo, hi]} (default: measured)
   gate_fwhm           measured gate width in photopeak FWHM (default 1.0)
   photopeak_search    {name: [lo, hi]}: where to look for the photopeak (default: the highest-energy clear peak)
-  n_events, n_train, n_val, n_test   (default: all, 15000, 5000, all)
+  n_events, n_train, n_val   (default: all, 15000, 5000)
   threshold           0.1 (also the crop threshold of the models trained by `mltiming run`)
 plus, for `mltiming run`, what to train: models, pairs, train (see mltiming.pipeline).
 """
@@ -45,7 +44,6 @@ import numpy as np
 from .config import read_dataset_file
 from .preprocessing import normalize_by_max, threshold_crossing
 
-INTEGRATION_WINDOW = (150, 500)   # samples before and after the pulse maximum
 GATE_FWHM = 1.0                   # measured gate width in photopeak FWHM (the past follow-up datasets: 1)
 SPECTRUM_BINS = 400               # energy histogram bins
 CHUNK = 20000                     # events per block
@@ -54,21 +52,11 @@ CHUNK = 20000                     # events per block
 # ----------------------------------------------------------------------------------------------------------------------
 # Energy and photopeak
 # ----------------------------------------------------------------------------------------------------------------------
-def energies(x, window):
-    """Pulse areas (n, C) of events x (n, M, C): the trapezoidal integral (float64, data units x samples) from
-    window[c][0] samples before each pulse's maximum to window[c][1] after it, within the record; float32."""
-    x = np.asarray(x, np.float32)
-    n, ns, nch = x.shape
-    out = np.zeros((n, nch), np.float32)
-    for c in range(nch):
-        z = x[:, :, c].astype(np.float64)
-        area = np.zeros((n, ns))
-        area[:, 1:] = np.cumsum((z[:, 1:] + z[:, :-1]) / 2, 1)
-        peak = np.argmax(z, 1)
-        before, after = window[c]
-        lo, hi = np.maximum(0, peak - before), np.minimum(ns - 1, peak + after)
-        out[:, c] = area[np.arange(n), hi] - area[np.arange(n), lo]
-    return out
+def energies(x):
+    """Pulse areas (n, C) of events x (n, M, C): the trapezoidal integral (float64, data units x samples) of the whole
+    record; float32."""
+    z = np.asarray(x, np.float64)
+    return ((z[:, 1:] + z[:, :-1]) / 2).sum(1).astype(np.float32)
 
 
 def spectrum_range(e):
@@ -141,16 +129,6 @@ def measured_gate(e, search=None, gate_fwhm=GATE_FWHM):
 # ----------------------------------------------------------------------------------------------------------------------
 # Dataset description
 # ----------------------------------------------------------------------------------------------------------------------
-def per_channel(v, n, pair=False):
-    """One value for every channel, or a list of n (pair: each value is a [before, after] pair)."""
-    single = not isinstance(v, (list, tuple)) or (pair and not isinstance(v[0], (list, tuple)))
-    if single:
-        return [v] * n
-    if len(v) != n:
-        raise ValueError(f'{v}: one value for every channel, or one per channel ({n})')
-    return list(v)
-
-
 def open_events(path):
     """The events (N, M, C): .npy (memory-mapped, only the events used are read) or .npz (key 'data')."""
     if path.endswith('.npy'):
@@ -188,8 +166,6 @@ def load_dataset(path):
         for c in (ch if isinstance(ch, list) else [ch]):
             if not 0 <= c < nch:
                 raise ValueError(f'detector {name}: channel {c} does not exist (the data have {nch}, from 0)')
-    win = cfg.get('integration_window', list(INTEGRATION_WINDOW))
-    cfg['integration_window'] = [list(w) for w in per_channel(win, nch, pair=True)]
     gate = cfg.get('gate')
     if gate is not None and not isinstance(gate, dict):
         raise ValueError(f'{path}: `gate` is {{detector: [lo, hi]}} (leave it out to measure it)')
@@ -242,7 +218,7 @@ def prepare(cfg, x, figure=True):
 
     # Energies of the timed channels, in blocks
     tch = [timed(ch) for ch in dets.values()]
-    E = np.concatenate([energies(np.asarray(x[i:i + CHUNK][:, :, tch]), [cfg['integration_window'][c] for c in tch])
+    E = np.concatenate([energies(np.asarray(x[i:i + CHUNK][:, :, tch]))
                         for i in range(0, n, CHUNK)])
     E = {d: E[:, k] for k, d in enumerate(dets)}
 
@@ -268,7 +244,7 @@ def prepare(cfg, x, figure=True):
         return p[ok], int((~ok).sum())
 
     info = dict(data=cfg['data'], events=n, samples=int(x.shape[1]), time_step=cfg['time_step'],
-                detectors=dets, integration_window=cfg['integration_window'],
+                detectors=dets,
                 gate={d: list(g) for d, g in gates.items()},
                 gate_source={d: 'given' if d in given else
                              f"measured: photopeak +- {cfg['gate_fwhm']:g} FWHM / 2" for d in dets},
@@ -279,38 +255,45 @@ def prepare(cfg, x, figure=True):
     def save(path, pulses):
         np.savez(path, data=pulses.astype(np.float32), time_step=cfg['time_step'])
 
-    in_test = {d: np.zeros(n, bool) for d in dets}                 # events in a test set of one of d's pairs
-    if len(dets) > 1:
+    # Splits: a detector's training and validation singles are its first n_train, then n_val, coincidences (events
+    # with it and another detector in their gates; with one detector, events in its gate); a pair's test set is every
+    # other coincidence of the two
+    pairs = list(itertools.combinations(dets, 2))
+    both = {(a, b): ing[a] & ing[b] for a, b in pairs}
+    nt, nv = cfg['n_train'], cfg['n_val']
+    used = {}
+    for d, ch in dets.items():
+        coinc = np.zeros(n, bool) if pairs else ing[d].copy()
+        for (a, b), m in both.items():
+            if d in (a, b):
+                coinc |= m
+        idx = np.flatnonzero(coinc)
+        if len(idx) < nt + nv + bool(pairs):
+            raise ValueError(f'{d}: {len(idx)} {"coincidences" if pairs else "events in its gate"} for n_train + n_val = '
+                             f'{nt + nv}{" and a test set" if pairs else ""}: lower n_train and n_val, or use more events.')
+        used[d] = np.zeros(n, bool)
+        used[d][idx[:nt + nv]] = True
+        tr, dropped_tr = load(idx[:nt], channels(ch))
+        va, dropped_va = load(idx[nt:nt + nv], channels(ch))
+        if not isinstance(ch, list):
+            tr, va = tr[:, :, 0], va[:, :, 0]
+        save(os.path.join(out, f'{d}_train.npz'), tr)
+        save(os.path.join(out, f'{d}_val.npz'), va)
+        info[d] = dict(train=len(tr), val=len(va), dropped_no_crossing=dropped_tr + dropped_va)
+    if pairs:
         info['test'] = {}
-    for a, b in itertools.combinations(dets, 2):
-        both = ing[a] & ing[b]
-        idx = np.flatnonzero(both)[:cfg.get('n_test')]
-        for d in (a, b):
-            in_test[d][idx] = True
+    for a, b in pairs:
+        idx = np.flatnonzero(both[a, b] & ~used[a] & ~used[b])
+        if len(idx) == 0:
+            raise ValueError(f'{a} - {b}: every coincidence is a training or validation single of {a} or {b}: lower '
+                             'n_train and n_val, or use more events.')
         chs = channels(dets[a]) + channels(dets[b])
         test, dropped = load(idx, chs)
         file = f'test_{a}_{b}.npz'
         save(os.path.join(out, file), test)
         info['test'][f'{a} - {b}'] = dict(detectors=[a, b], file=file, n=len(test), channels=chs,
-                                          timed=[0, len(channels(dets[a]))], coincidences=int(both.sum()),
+                                          timed=[0, len(channels(dets[a]))], coincidences=int(both[a, b].sum()),
                                           dropped_no_crossing=dropped)
-    nt, nv = cfg['n_train'], cfg['n_val']
-    for d, ch in dets.items():
-        idx = np.flatnonzero(ing[d] & ~in_test[d])[:int(1.2 * (nt + nv))]     # spare for dropped pulses
-        p, dropped = load(idx, channels(ch))
-        p = p[:nt + nv]
-        p = p[:, :, 0] if not isinstance(ch, list) else p
-        k = nt if len(p) == nt + nv else int(round(len(p) * nt / (nt + nv)))  # short: split in the asked ratio
-        if k == 0 or k == len(p):
-            raise ValueError(f'{d}: {len(p)} singles in the gate outside the test set, too few for a training and '
-                             f'a validation set ({nt} + {nv} asked): use more events (n_events), fewer test events '
-                             '(n_test), or a wider gate.')
-        save(os.path.join(out, f'{d}_train.npz'), p[:k])
-        save(os.path.join(out, f'{d}_val.npz'), p[k:])
-        info[d] = dict(train=k, val=len(p) - k, dropped_no_crossing=dropped)
-        if len(p) < nt + nv:
-            print(f'{d}: only {len(p)} singles in the gate outside the test set ({nt} + {nv} asked): {k} training, '
-                  f'{len(p) - k} validation')
     with open(os.path.join(out, 'info.json'), 'w') as f:
         json.dump(info, f, indent=1)
     if figure:

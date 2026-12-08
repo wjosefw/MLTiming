@@ -60,7 +60,7 @@ class Config:
 
 FIELDS = {f.name: f.type for f in fields(Config) if f.name not in ('settings', 'plugins')}
 POSITIVE = ('time_step', 'epochs', 'batch_size', 'learning_rate', 'before_ns', 'after_ns', 'max_delay_ns', 'gate_fwhm',
-            'n_events', 'n_train', 'n_val', 'n_test')
+            'n_events', 'n_train', 'n_val')
 FRACTION = ('threshold',)                # strictly between 0 and 1 (of the pulse maximum)
 
 
@@ -233,9 +233,9 @@ def for_detectors(cfg, n):
 # ----------------------------------------------------------------------------------------------------------------------
 # The dataset file of `mltiming prepare / reference / run`: what the data are (prepare.py), and what to train on them
 # ----------------------------------------------------------------------------------------------------------------------
-DATASET_KEYS = {'data': str, 'out': str, 'time_step': float, 'detectors': dict, 'integration_window': list,
+DATASET_KEYS = {'data': str, 'out': str, 'time_step': float, 'detectors': dict,
                 'gate': dict, 'gate_fwhm': float, 'photopeak_search': dict, 'n_events': int, 'n_train': int,
-                'n_val': int, 'n_test': int, 'threshold': float}
+                'n_val': int, 'threshold': float}
 RUN_KEYS = {'models': (list, str), 'pairs': (list, str), 'train': dict, 'plugins': list}
 
 

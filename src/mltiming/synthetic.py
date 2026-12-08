@@ -70,7 +70,7 @@ def make_events(n, sigma_ns = 0.1, m = 200, time_step = 0.2, seed = 0, photopeak
     return (x * amp[:, None, :]).astype(np.float32)
 
 
-def write_example(directory, n_train = 3000, n_val = 1000, n_test = 5000, n_events = 20000, time_step = 0.2,
+def write_example(directory, n_train = 3000, n_val = 1000, n_test = 5000, n_events = 40000, time_step = 0.2,
                   sigma_ns = 0.1):
     """The example files in `directory` (module docstring): make_coincidences with a gradual foot (onset 2) and its
     time step, train.yaml, make_events and its dataset.yaml. Returns the paths."""
@@ -88,7 +88,7 @@ def write_example(directory, n_train = 3000, n_val = 1000, n_test = 5000, n_even
     paths['dataset'] = os.path.join(directory, 'dataset.yaml')
     with open(paths['dataset'], 'w') as f:
         f.write(f'data: events.npy\nout: prepared\ntime_step: {time_step:g}\ndetectors: {{A: 0, B: 1}}\n'
-                f'n_test: 5000\nn_train: 3000\nn_val: 1000\nmodels: [CNN]\ntrain: {{epochs: 40}}\n')
+                f'n_train: 3000\nn_val: 1000\nmodels: [CNN]\ntrain: {{epochs: 40}}\n')
     return paths
 
 

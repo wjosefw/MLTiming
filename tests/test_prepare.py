@@ -40,19 +40,18 @@ def write_yaml(tmp_path, **keys):
     return str(path)
 
 
-def test_energy_is_the_trapezoid_over_the_window():
+def test_energy_is_the_trapezoid_over_the_record():
     rng = np.random.default_rng(1)
     x = pulses(np.array([1.0, 0.5]), rng)[:, :, None]
-    e = P.energies(x, [(10, 40)])[:, 0]
+    e = P.energies(x)[:, 0]
     for k in range(2):
-        p = int(np.argmax(x[k, :, 0]))
-        assert e[k] == pytest.approx(TRAPZ(x[k, p - 10:p + 41, 0].astype(np.float64)), rel=1e-6)
+        assert e[k] == pytest.approx(TRAPZ(x[k, :, 0].astype(np.float64)), rel=1e-6)
 
 
 def test_measured_gate_is_on_the_photopeak():
     rng = np.random.default_rng(2)
     amp = spectrum(20000, rng)
-    e = P.energies(pulses(amp, rng)[:, :, None], [(150, 500)])[:, 0]
+    e = P.energies(pulses(amp, rng)[:, :, None])[:, 0]
     ratio = np.median(e[np.abs(amp - 1) < 0.005])                    # area of a unit pulse
     gate, peak = P.measured_gate(e)
     assert peak['mean'] == pytest.approx(ratio, rel=0.005)
@@ -63,12 +62,14 @@ def test_measured_gate_is_on_the_photopeak():
 def test_prepare_two_detectors(coincidences, tmp_path):
     path, x = coincidences
     cfg, ev = P.load_dataset(write_yaml(tmp_path, data=str(path), out=str(tmp_path / 'out'), time_step=0.2,
-                                       n_train=1000, n_val=200))
+                                       n_train=500, n_val=100))
     info = P.prepare(cfg, ev, figure=False)
     out = tmp_path / 'out'
     test, tr, va = (np.load(out / f)['data'] for f in ('test_ch0_ch1.npz', 'ch0_train.npz', 'ch0_val.npz'))
-    assert test.shape[1:] == (M, 2) and tr.shape == (1000, M) and va.shape == (200, M)
-    assert info['test']['ch0 - ch1']['n'] == len(test) and 0.17 < len(test) / len(x) < 0.25   # (0.6 x 0.76)^2 in both gates
+    t = info['test']['ch0 - ch1']
+    assert test.shape[1:] == (M, 2) and tr.shape == (500, M) and va.shape == (100, M)
+    assert 0.17 < t['coincidences'] / len(x) < 0.25                                # (0.6 x 0.76)^2 in both gates
+    assert t['n'] == len(test) and len(test) + t['dropped_no_crossing'] == t['coincidences'] - 600   # the rest
     assert np.allclose(np.median(test.max(1)), 1, atol=0.05) and (test[:, :, 1].max(1) > 0.5).all()
     seen = {r.tobytes() for r in test[:, :, 0]}                                     # singles never in the test set
     assert not any(r.tobytes() in seen for r in np.concatenate([tr, va]))
@@ -123,23 +124,23 @@ def test_config_errors(coincidences, tmp_path):
         P.load_dataset(write_yaml(tmp_path, data=str(path), out='out', time_step=0.2, detectors={'a': 5}))
 
 
-def test_splits_use_every_event_outside_the_test_set(coincidences, tmp_path):
-    """Coincidences beyond n_test are training singles too; too few singles are split in the asked ratio."""
+def test_splits_are_the_first_coincidences(coincidences, tmp_path):
+    """Training and validation singles are the first n_train, then n_val coincidences; too few for a test set is an
+    error."""
     path, x = coincidences
     cfg, ev = P.load_dataset(write_yaml(tmp_path, data=str(path), out=str(tmp_path / 'out'), time_step=0.2,
-                                       n_test=200, n_train=3000, n_val=1000))
+                                       n_train=300, n_val=100))
     info = P.prepare(cfg, ev, figure=False)
+    e = P.energies(x)
+    g = info['gate']
+    both = np.flatnonzero(np.all([(e[:, c] > g[d][0]) & (e[:, c] < g[d][1]) for c, d in enumerate(('ch0', 'ch1'))], 0))
+    norm = P.normalize_by_max(x[both[:400], :, 0])
     tr, va = np.load(tmp_path / 'out' / 'ch0_train.npz')['data'], np.load(tmp_path / 'out' / 'ch0_val.npz')['data']
-    seen = {r.tobytes() for r in np.load(tmp_path / 'out' / 'test_ch0_ch1.npz')['data'][:, :, 0]}
-    assert not any(r.tobytes() in seen for r in np.concatenate([tr, va]))
-    n = info['in_gate']['ch0'] - 200                              # singles available: the gate minus the test set
-    assert len(tr) + len(va) == min(n, 4000) and len(va) > 0
-    assert len(tr) + len(va) > info['in_gate']['ch0'] - info['test']['ch0 - ch1']['coincidences']   # some are singles
+    assert np.array_equal(tr, norm[:300]) and np.array_equal(va, norm[300:])
     cfg, ev = P.load_dataset(write_yaml(tmp_path, data=str(path), out=str(tmp_path / 'out'), time_step=0.2,
-                                       n_train=100000, n_val=1))         # too few singles: the ratio leaves no validation
-    with pytest.raises(ValueError, match='too few'):
+                                       n_train=100000, n_val=1))
+    with pytest.raises(ValueError, match='lower n_train and n_val'):
         P.prepare(cfg, ev, figure=False)
-
 
 
 def test_next_steps_of_one_detector(coincidences, tmp_path):
@@ -152,8 +153,8 @@ def test_next_steps_of_one_detector(coincidences, tmp_path):
 
 
 def test_test_coincidences_per_detector_pair(tmp_path):
-    """Three detectors: each pair's test set holds the events with both in their gates, whatever the third does;
-    a detector's training singles are in none of its pairs' test sets."""
+    """Three detectors: each pair's test set holds the events with both in their gates, whatever the third does, that
+    neither trained on; a detector's training singles are in none of its pairs' test sets."""
     rng = np.random.default_rng(5)
     n = 6000
     x = np.stack([pulses(spectrum(n, rng), rng) for _ in range(3)], -1)
