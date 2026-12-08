@@ -67,16 +67,17 @@ mltiming infer experiment.yaml
 
 To time new data with the trained models: `mltiming infer experiment.yaml --data new.npy` (an array laid out as `data`, no energy gate) prints the CTR of every pair, and `--output times.npz` saves every detector's timestamps (ns from the first sample, up to a constant of each model: only differences between detectors are meaningful).
 
-Every setting is checked before a command does any work. The data keys, all optional except the first three:
+Every setting is checked before a command does any work. The data keys, all optional except those marked required:
 
 | Key | What it is |
 |---|---|
 | `data`, `out`, `time_step` | required: the array, the output folder (both relative to the experiment file), the sampling step (ns) |
-| `pairs` | required: `virtual` (each pulse is its own copy) or `real` (a recorded copy of each pulse, with `copy_delay_ns`); see [Virtual or real pairs](#virtual-or-real-pairs). It also says what the channels are |
+| `pairs` | required: `virtual` (each pulse is its own copy) or `real` (a recorded copy of each pulse); see [Virtual or real pairs](#virtual-or-real-pairs). It also says what the channels are |
+| `copy_delay_ns` | real pairs, required: the delay of the copy after the timed channel (ns, either sign), e.g. from the cable length; one value, or one per detector. Checked against the data when training starts |
 | `detectors` | `{name: channel}` or `{name: [timed, copy]}`. Default, from `pairs`: virtual, every channel is a detector; real, the channels in twos, timed then copy ((0, 1), (2, 3), …) |
 | `n_train`, `n_val` | training and validation singles per detector (15000, 5000) |
 | `n_events` | use only the first events of the array (default all) |
-| `gate` | `{name: [lo, hi]}` in pulse area, instead of the fitted photopeak |
+| `gate` | `{name: [lo, hi]}` in pulse area (summed over the record's samples: data units × samples, as `out/energy.png` shows it), instead of the fitted photopeak |
 | `gate_fwhm` | width of the fitted gate in photopeak FWHM (1) |
 | `photopeak_search` | `{name: [lo, hi]}`: where to look for the photopeak (default the highest-energy clear peak) |
 | `baseline_samples` | samples of baseline at the start of each record; only for records with a short pre-trigger (see [Training settings](#training-settings)) |
@@ -137,6 +138,18 @@ Every training pair is a pulse and a copy of it, each delayed by its own random 
 With `pairs: virtual` the copy is the pulse itself: one record per detector is enough. The two members then carry the same noise, so the loss cannot see noise that the network amplifies.
 
 With `pairs: real` the copy is a second recording of the pulse (detectors given as `[timed, copy]` channels), for example the detector signal split into two digitizer channels with a cable between them: the same pulse, its own electronic noise, and a fixed delay, so the label is exact whatever the delay. Without `detectors`, `pairs` says what the channels are: with `virtual` every channel is a detector, with `real` they go in twos, timed then copy, so an `(N, M, 2)` array is two detectors for virtual pairs and one detector with its copy for real pairs (switching `pairs` then means `mltiming prepare` again). Detectors given as `[timed, copy]` also train with virtual pairs (on the timed channel), with no new `prepare`. The copy delay is yours to give, `copy_delay_ns` (ns, copy after timed channel, one value or one per detector), for example from the cable length. Training also measures it at 5, 10 and 20 % of the maximum, stores it in the checkpoint, and warns if the data disagree with the given value by more than 50 ps (every label would be off by the difference: channels and connectors can add their own offset to the cable's), if the measured delay changes with the level by more than 20 ps (the copy's edge has another shape), or if the measured delay is a whole number of samples (both records are then sampled at the same phase; a delay away from whole and half samples is better). The window is measured on the timed channel.
+
+For example, two detectors, each split by a cable into two digitizer channels:
+
+```yaml
+data: run.npy                 # (N, M, 4)
+out: prepared
+time_step: 0.2
+pairs: real                   # the channels in twos, timed then copy: detectors ch0 = [0, 1], ch2 = [2, 3]
+copy_delay_ns: 1.13           # the cable: the copy arrives 1.13 ns after the timed channel
+```
+
+Wired in another order, name the channels: `detectors: {A: [0, 3], B: [1, 2]}` ([timed, copy] for each). A wrong grouping does not pass silently: the copy delay measured at training then disagrees with `copy_delay_ns`, and training warns.
 
 Real pairs are experimental. On one 22Na LaBr<sub>3</sub> data set at 0.5 ns (one seed) they removed the loss of CTR with long training that virtual pairs showed there, but they timed higher on the rising edge than virtual pairs and gave a worse CTR on clean channels.
 

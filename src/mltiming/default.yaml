@@ -29,7 +29,8 @@ baseline_samples: null    # samples of baseline at the start of each record, whe
 n_train: 15000
 n_val: 5000
 n_events: null            # use only the first events of the array (default all)
-gate: null                # {name: [lo, hi]} in pulse area (the record's integral); default: the fitted photopeak
+gate: null                # {name: [lo, hi]} in pulse area: the sum over the record, in data units x samples (as
+                          # energy.png shows it, not x ns); default: the fitted photopeak
 gate_fwhm: 1.0            # width of the fitted gate, in photopeak FWHM
 photopeak_search: null    # {name: [lo, hi]}: where to look for the photopeak (default: the highest-energy clear peak)
 

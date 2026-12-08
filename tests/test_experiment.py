@@ -55,6 +55,9 @@ def test_prepare_train_infer(tmp_path, capsys):
     main(['infer', path, '--data', str(tmp_path / 'run.npy'), '--output', str(tmp_path / 't.npz')])
     t = np.load(tmp_path / 't.npz')
     assert sorted(t.files) == ['ch0', 'ch1'] and len(t['ch0']) == 4000
+    np.save(tmp_path / 'one.npy', np.load(tmp_path / 'run.npy')[:, :, :1])
+    with pytest.raises(SystemExit, match='channel 1 of the detectors: the data have 1 channel'):
+        main(['infer', path, '--data', str(tmp_path / 'one.npy')])
 
 
 def test_every_setting_is_checked_first(tmp_path):

@@ -6,10 +6,7 @@ is two detectors whose rows are the same events.
 
 For real-pair training each detector is recorded twice (its signal split, e.g. with a cable delay):
 its channels come in pairs, the timed channel then its copy, and a detector is (N, M, 2). An (N, M, 4)
-file holds two such detectors, channels (0, 1) and (2, 3) by default.
-
-A .npz file may also record its sampling step (ns) as a scalar `time_step` beside `data`: training then needs no
-time step in the config, and inference checks it against the checkpoint.
+file holds two such detectors, channels (0, 1) and (2, 3) by default (detector_channels).
 """
 import os
 from dataclasses import dataclass
@@ -25,22 +22,6 @@ def load_array(path, key = 'data'):
                 raise KeyError(f"{path} has no array '{key}' (it has: {', '.join(f.files)}).")
             return f[key]
     return np.load(path)
-
-
-def file_time_step(paths):
-    """The sampling step (ns) the pulse files record: a scalar `time_step` in a .npz file, beside its `data`. None if
-    none of them records one; ValueError if they disagree (files sampled at different rates)."""
-    paths = [paths] if isinstance(paths, (str, os.PathLike)) else list(paths)
-    steps = {}
-    for path in paths:
-        if str(path).endswith('.npz'):
-            with np.load(path) as f:
-                if 'time_step' in f:
-                    steps[str(path)] = float(f['time_step'])
-    if len(set(steps.values())) > 1:
-        raise ValueError('The pulse files record different time steps: '
-                         + ', '.join(f'{p}: {v:g} ns' for p, v in steps.items()))
-    return next(iter(steps.values()), None)
 
 
 def same_time_step(a, b):
@@ -76,46 +57,61 @@ class Detector:
     pulses: np.ndarray  # (N, M); for real pairs (N, M, 2): the timed channel, then its copy
 
 
+def detector_channels(nch, copies, channels = None, where = ''):
+    """
+    The detectors of an array with `nch` channels: {name: channel}, or {name: [timed, copy]} when each pulse has a
+    recorded copy (`copies`, real pairs). The one place that says what the channels are.
+
+    channels: None, every channel, read one per detector, or with copies in twos, timed then copy: (0, 1), (2, 3), ...
+    named after the (timed) channel, ch0, ch1, ... (ch0, ch2, ... with copies); a list of channels, read the same
+    way; or {name: channel or [timed, copy]} (the experiment file's `detectors`), as given.
+    ValueError on a channel the data do not have, a mix of one-channel and [timed, copy] detectors, and, with copies,
+    a detector without one (an odd number of channels).
+    """
+    if isinstance(channels, dict):
+        dets = {str(k): (list(v) if isinstance(v, (list, tuple)) else int(v)) for k, v in channels.items()}
+    else:
+        chans = list(range(nch)) if channels is None else [int(c) for c in channels]
+        if copies and len(chans) % 2:
+            raise ValueError(f"{where}{len(chans)} channel{'s' * (len(chans) != 1)}, but real pairs read the channels "
+                             'in twos (timed, copy): give the detectors as {name: [timed, copy]}')
+        dets = ({f'ch{chans[i]}': chans[i:i + 2] for i in range(0, len(chans), 2)} if copies else
+                {f'ch{c}': c for c in chans})
+    if len({isinstance(v, list) for v in dets.values()}) > 1:
+        raise ValueError(f'{where}detectors: all single channels, or all [timed, copy] pairs (real pairs)')
+    for name, ch in dets.items():
+        if isinstance(ch, list) and len(ch) != 2:
+            raise ValueError(f'{where}detector {name}: {ch}: a detector is one channel, or [timed, copy]')
+        if copies and not isinstance(ch, list):
+            raise ValueError(f'{where}real pairs need each detector\'s recorded copy: detectors as '
+                             '{name: [timed, copy]}')
+        for c in (ch if isinstance(ch, list) else [ch]):
+            if not 0 <= c < nch:
+                raise ValueError(f'{where}detector {name}: channel {c} does not exist (the data have {nch}, from 0)')
+    return dets
+
+
 def load_detectors(paths, channels = None, pairs = 'virtual'):
     """
-    The detectors in one or more pulse files, in order.
+    The detectors in one or more pulse files, in order: each file's channels read by detector_channels, (N, M)
+    pulses per detector, or (N, M, 2) [timed, copy] records for pairs with a recorded copy (pairs = 'real').
+    channels: None (every channel), or a list of channels (with copies: in twos, timed first, e.g. [1, 0]).
 
-    Virtual pairs (one record per detector): a (N, M) file is one detector; a (N, M, C) file gives its
-    channels `channels` (all of them if None).
-    Real pairs (two records per detector, pairs = 'real', or any pair generator with `recorded_copy`): a (N, M, C)
-    file gives its channels `channels` (all of them if None) read in groups, timed channel first: (0, 1), (2, 3),
-    ... by default; e.g. channels [1, 0] times on channel 1 with channel 0 as its copy. A (N, M, 2) file with the
-    default channels is one detector.
-
-    Labels: 'ch{k}' for (timed) channel k of a multi-channel file ('{file}_ch{k}' if several files
-    are given), the file name without extension for a one-detector file.
+    Labels: 'ch{k}' for (timed) channel k of a multi-channel file ('{file}_ch{k}' if several files are given), the
+    file name without extension for a file of one detector.
     """
     from .pairs import pair_type
+    copies = pair_type(pairs).recorded_copy
     paths = [paths] if isinstance(paths, (str, os.PathLike)) else list(paths)
     detectors = []
     for path in paths:
         data = as_channels(load_array(path))
         stem = os.path.splitext(os.path.basename(path))[0]
-        k = 2 if pair_type(pairs).recorded_copy else 1
-        if k > 1:
-            chans = list(range(data.shape[2]) if channels is None else channels)
-            if data.shape[2] < k or len(chans) % k:
-                raise ValueError(f"{path}: {pairs} pairs need {k} channels per detector (the timed one first); the file "
-                                 f"has {data.shape[2]} channel(s), channels {chans}.")
-            for c in chans:
-                select_channel(data, c)                                   # range check
-            for g in range(0, len(chans), k):
-                t = chans[g]
-                one = data.shape[2] == k and channels is None
-                label = stem if one else (f'ch{t}' if len(paths) == 1 else f'{stem}_ch{t}')
-                detectors.append(Detector(label, data[:, :, chans[g:g + k]]))
-            continue
-        if data.shape[2] == 1:
-            detectors.append(Detector(stem, data[:, :, 0]))
-            continue
-        for k in (range(data.shape[2]) if channels is None else channels):
-            label = f'ch{k}' if len(paths) == 1 else f'{stem}_ch{k}'
-            detectors.append(Detector(label, select_channel(data, k)))
+        dets = detector_channels(data.shape[2], copies, channels, f'{path}: ')
+        one = len(dets) == 1 and (channels is None or data.shape[2] == 1)
+        for name, ch in dets.items():
+            label = stem if one else (name if len(paths) == 1 else f'{stem}_{name}')
+            detectors.append(Detector(label, data[:, :, ch]))
     labels = [d.label for d in detectors]
     if len(set(labels)) != len(labels):
         raise ValueError(f"Two detectors would share a label: {labels}. Give files different names.")

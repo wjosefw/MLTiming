@@ -107,6 +107,10 @@ def test_pairs_say_what_the_channels_are(tmp_path):
         det(data='three.npy', pairs='real', copy_delay_ns=1.0)
     with pytest.raises(ValueError, match='recorded copy'):
         det(data='four.npy', pairs='real', copy_delay_ns=1.0, detectors={'A': 0, 'B': 2})
+    with pytest.raises(ValueError, match='`gate` names ch1, not detectors'):      # ch1 is ch0's copy
+        det(data='four.npy', pairs='real', copy_delay_ns=1.0, gate={'ch0': [0, 1], 'ch1': [0, 1]})
+    with pytest.raises(ValueError, match='`photopeak_search` names B'):
+        det(data='four.npy', detectors={'A': 0}, photopeak_search={'B': [0, 1]})
 
 
 def test_only_positive_baseline_subtracted_pulses(coincidences, tmp_path):

@@ -7,7 +7,8 @@ Steps:
   1. events    an (N, M, C) array of events x samples x channels: .npy (memory-mapped) or .npz (key 'data'), with
                positive, baseline-subtracted pulses (ValueError if a detector's channel looks negative, or its records
                do not start near zero: flip the sign and subtract the baseline first).
-  2. energy    the trapezoidal area of the whole record.
+  2. energy    the trapezoidal area of the whole record, in data units x samples (not x ns): the units of `gate`
+               and `photopeak_search`, and of energy.png.
   3. gate      per detector [lo, hi] in that energy, from the YAML; else measured: the 511 keV photopeak, fitted as a
                Gaussian on a linear background, and the gate is its mean +- gate_fwhm x FWHM / 2 (default 1 FWHM wide).
   4. splits    coincidences: events with two detectors in their gates. Each detector's first n_train
@@ -45,6 +46,7 @@ import os
 import numpy as np
 
 from .config import load_experiment
+from .data import detector_channels
 from .preprocessing import normalize_by_max, threshold_crossing
 
 GATE_FWHM = 1.0                   # measured gate width in photopeak FWHM (the past follow-up datasets: 1)
@@ -160,34 +162,19 @@ def load_dataset(path):
                pairs=train.pairs)
     x = open_events(cfg['data'])
     nch = x.shape[2]
-    copies = pair_type(train.pairs).recorded_copy
     cfg['detectors_given'] = bool(cfg.get('detectors'))
-    if cfg['detectors_given']:
-        dets = cfg['detectors']
-    elif copies:                       # real pairs: the channels go in twos, timed then copy
-        if nch % 2:
-            raise ValueError(f"{cfg['data']}: {nch} channel{'s' * (nch > 1)}, but {train.pairs} pairs read the channels "
-                             'in twos (timed, copy): '
-                             'give `detectors` ({name: [timed, copy]})')
-        dets = {f'ch{c}': [c, c + 1] for c in range(0, nch, 2)}
-    else:                              # every channel is a detector
-        dets = {f'ch{c}': c for c in range(nch)}
-    cfg['detectors'] = {str(k): (list(v) if isinstance(v, (list, tuple)) else int(v)) for k, v in dets.items()}
-    kinds = {isinstance(v, list) for v in cfg['detectors'].values()}
-    if len(kinds) > 1:
-        raise ValueError('detectors: all single channels, or all [timed, copy] pairs (real pairs)')
-    if copies and kinds != {True}:
-        raise ValueError(f'{train.pairs} pairs need each detector\'s recorded copy: detectors as {{name: [timed, copy]}}')
-    for name, ch in cfg['detectors'].items():
-        if isinstance(ch, list) and len(ch) != 2:
-            raise ValueError(f'detector {name}: {ch}: a detector is one channel, or [timed, copy]')
-    for name, ch in cfg['detectors'].items():
-        for c in (ch if isinstance(ch, list) else [ch]):
-            if not 0 <= c < nch:
-                raise ValueError(f'detector {name}: channel {c} does not exist (the data have {nch}, from 0)')
-    gate = cfg.get('gate')
-    if gate is not None and not isinstance(gate, dict):
-        raise ValueError(f'{path}: `gate` is {{detector: [lo, hi]}} (leave it out to measure it)')
+    cfg['detectors'] = detector_channels(nch, pair_type(train.pairs).recorded_copy, cfg.get('detectors') or None,
+                                         f"{cfg['data']}: ")
+    for key in ('gate', 'photopeak_search'):
+        v = cfg.get(key)
+        if v is not None and not isinstance(v, dict):
+            raise ValueError(f'{path}: `{key}` is {{detector: [lo, hi]}} (leave it out to measure it)')
+        unknown = sorted(set(map(str, v or {})) - set(cfg['detectors']))
+        if unknown:
+            raise ValueError(f"{path}: `{key}` names {', '.join(unknown)}, not detectors (they are "
+                             f"{', '.join(cfg['detectors'])})")
+        if v:
+            cfg[key] = {str(k): x for k, x in v.items()}
     for k, v in (('gate_fwhm', GATE_FWHM), ('n_train', 15000), ('n_val', 5000)):
         cfg.setdefault(k, v)
     return cfg, x
@@ -203,6 +190,10 @@ def check_input(x, chans, n=2000, baseline_samples=None):
     """ValueError unless the channels `chans` of events x hold positive, baseline-subtracted pulses (median over the
     first n events: the maximum above minus the minimum, and the first 10 samples, or baseline_samples, within
     BASELINE_TOLERANCE of the maximum around zero)."""
+    missing = [c for c in chans if not 0 <= c < x.shape[2]]
+    if missing:
+        raise ValueError(f"channel{'s' * (len(missing) > 1)} {', '.join(map(str, missing))} of the detectors: the data "
+                         f'have {x.shape[2]} channel{"s" * (x.shape[2] > 1)} (from 0)')
     first = np.asarray(x[:n], np.float64)
     nb = min(10, baseline_samples or 10)
     for c in chans:
