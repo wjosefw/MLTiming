@@ -24,9 +24,9 @@ Output (`out:`): {detector}_train.npz, {detector}_val.npz ((N, M), or (N, M, 2) 
 each with its `time_step` recorded (so no command needs it again), energy.png
 (spectra, photopeak fits, gates) and info.json (every setting as used, the photopeaks, the counts).
 
-Its keys of the experiment file (only `data`, `out` and `time_step` are required; the training settings are
+Its keys of the experiment file (only `data`, `out`, `time_step` and `pairs` are required; the training settings are
 mltiming.config's):
-  data, out, time_step (ns)
+  data, out, time_step (ns), pairs (virtual: every channel is a detector; real: the channels in twos, timed then copy)
   detectors           {name: channel} or {name: [timed, copy]}; channels from 0. Default, from `pairs`: virtual,
                       every channel is a detector (ch0, ch1, ...); real, the channels in twos, timed then copy
                       ((0, 1), (2, 3), ...: detectors ch0, ch2, ...)

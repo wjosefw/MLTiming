@@ -3,15 +3,23 @@
 #   mltiming prepare experiment.yaml     # the data -> training singles and test coincidences
 #   mltiming train experiment.yaml       # one model per detector
 #   mltiming infer experiment.yaml       # the CTR table: LED, CFD and the network
-# Any key left out keeps its default; a mistyped key or value stops the command with its name.
+# Any key left out keeps its default (data, out, time_step and pairs have none); a mistyped key or value stops the
+# command with its name.
 
 # Data: one NumPy array (N events, M samples, C channels), positive, baseline-subtracted pulses
 data: run.npy             # required: .npy, or .npz with the array under 'data' (relative to this file)
 out: prepared             # required: where everything is written (relative to this file)
 time_step: null           # required: sampling step of the data (ns)
-detectors: null           # {name: channel}, e.g. {A: 0, B: 1}; real pairs {A: [0, 1], B: [2, 3]} (timed, copy).
-                          # Default, from `pairs`: virtual, every channel is a detector (ch0, ch1, ...); real, the
-                          # channels go in twos, timed then copy ((0, 1), (2, 3), ...: ch0, ch2, ...)
+pairs: null               # required: how the training pairs are made, and what the channels are
+                          #   virtual  each pulse is its own copy; every channel is a detector (ch0, ch1, ...)
+                          #   real     each pulse has a recorded copy (e.g. split with a cable delay); the channels
+                          #            go in twos, timed then copy: (0, 1), (2, 3), ... are detectors ch0, ch2, ...
+copy_delay_ns: null       # real pairs (required): delay of the copy after the timed channel (ns, either sign), e.g.
+                          # from the cable length; one value, or one per detector ([1.0, 1.0]). Training also measures
+                          # it at 5, 10 and 20 % of the maximum and warns if they disagree.
+detectors: null           # to name or choose channels: {name: channel}, e.g. {A: 0, B: 1}, or {name: [timed, copy]},
+                          # e.g. {A: [0, 1]}. Default: as `pairs` reads them. Given, `pairs` can change without
+                          # a new `mltiming prepare` (virtual pairs ignore a recorded copy)
 baseline_samples: null    # samples of baseline at the start of each record, where the noise is measured. Left empty:
                           # the first 40 ns, ending 8 ns before the edge (needs >= 10 samples). Set it for records
                           # with a short pre-trigger.
@@ -24,15 +32,6 @@ n_events: null            # use only the first events of the array (default all)
 gate: null                # {name: [lo, hi]} in pulse area (the record's integral); default: the fitted photopeak
 gate_fwhm: 1.0            # width of the fitted gate, in photopeak FWHM
 photopeak_search: null    # {name: [lo, hi]}: where to look for the photopeak (default: the highest-energy clear peak)
-
-# Training pairs: each pulse and a copy, each delayed by its own random whole number of samples. virtual: the copy is
-# the pulse itself (one channel per detector is enough); real: the copy is a second recording of the pulse (e.g. split
-# with a cable delay; detectors given as [timed, copy] channels). With the default detectors, `pairs` also decides
-# what the channels are (see detectors): switching it means `mltiming prepare` again.
-pairs: virtual
-copy_delay_ns: null       # real pairs (required): delay of the copy after the timed channel (ns, either sign), e.g.
-                          # from the cable length; one value, or one per detector ([1.0, 1.0]). Training also measures
-                          # it at 5, 10 and 20 % of the maximum and warns if they disagree.
 
 # Crop and pair delays. Left empty (null), they are measured on each detector's training pulses: the crop keeps
 # ~4 baseline samples before the pulse leaves the noise (3 baseline sd) and ends at ~30 % of the edge, and the delay

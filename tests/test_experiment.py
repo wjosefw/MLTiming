@@ -9,7 +9,7 @@ from mltiming.cli import main
 from test_prepare import spectrum, write_yaml
 from test_reference import SIGMA, TS, pulses
 
-BASE = dict(data='run.npy', out='out', time_step=0.2, n_train=600, n_val=150, epochs=2)
+BASE = dict(data='run.npy', out='out', time_step=0.2, pairs='virtual', n_train=600, n_val=150, epochs=2)
 
 
 def events(tmp_path, n=4000, k=2, seed=0):
@@ -80,7 +80,9 @@ def test_commands_in_order(tmp_path):
     with pytest.raises(SystemExit, match='prepared at 0.2 ns'):
         main(['train', write_yaml(tmp_path, **{**BASE, 'time_step': 0.4})])
     with pytest.raises(SystemExit, match='prepared for virtual pairs'):      # the channels would be other detectors
-        main(['train', write_yaml(tmp_path, **BASE, pairs='real', copy_delay_ns=1.0)])
+        main(['train', write_yaml(tmp_path, **{**BASE, 'pairs': 'real', 'copy_delay_ns': 1.0})])
+    with pytest.raises(SystemExit, match='`pairs` is required: virtual'):
+        main(['prepare', write_yaml(tmp_path, **{**BASE, 'pairs': None})])
     with pytest.raises(SystemExit, match='--output goes with --data'):
         main(['infer', path, '--output', 'x.npz'])
 
@@ -157,7 +159,9 @@ def test_config_prints_an_experiment_file(tmp_path, capsys):
     from mltiming.config import Config, declared_settings, load_config
     main(['config'])
     path = tmp_path / 'experiment.yaml'
-    path.write_text(capsys.readouterr().out)
+    text = capsys.readouterr().out
+    assert '\npairs: null ' in text and 'required' in text.split('\npairs:')[1].split('\n')[0]
+    path.write_text(text.replace('\npairs: null ', '\npairs: virtual '))     # the one choice the template leaves open
     cfg = load_config(str(path))
     defaults = Config()
     assert all(getattr(cfg, k) == getattr(defaults, k) for k in ('pairs', 'threshold', 'model_type', 'epochs',

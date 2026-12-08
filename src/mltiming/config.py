@@ -242,11 +242,14 @@ DATASET_KEYS = {'data': str, 'out': str, 'detectors': dict, 'gate': dict, 'gate_
 def load_experiment(path):
     """(exp, cfg) of the experiment file at `path`: exp its dataset keys (DATASET_KEYS, types checked; `data` and `out`
     relative to the file made absolute; `yaml` the file's own path), cfg its training Config (load_config). ValueError
-    on a missing `data`, `out` or `time_step`, and on whatever load_config finds."""
-    cfg = load_config(path)
+    on a missing `data`, `out`, `time_step` or `pairs`, and on whatever load_config finds."""
     with open(path) as f:
         raw = yaml.safe_load(f) or {}
     where = f'{path}: '
+    if raw.get('pairs') is None:
+        raise ValueError(f'{where}`pairs` is required: virtual (the pulse is its own copy; every channel is a detector) '
+                         'or real (a recorded copy of each pulse; the channels go in twos, timed then copy)')
+    cfg = load_config(path)
     exp = {k: check_range(k, typed(k, raw[k], kind, where), where) for k, kind in DATASET_KEYS.items() if k in raw}
     for k in ('data', 'out'):
         if not exp.get(k):

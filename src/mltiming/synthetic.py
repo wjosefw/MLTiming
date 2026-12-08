@@ -85,7 +85,7 @@ def write_example(directory, n_train = 3000, n_val = 1000, n_test = 5000, n_even
     paths['experiment'] = os.path.join(directory, 'experiment.yaml')
     with open(paths['experiment'], 'w') as f:
         f.write(f'# the example\'s experiment file (`mltiming config` lists every setting)\ndata: events.npy\nout: prepared\n'
-                f'time_step: {time_step:g}\ndetectors: {{A: 0, B: 1}}\nn_train: {n_train}\nn_val: {n_val}\nepochs: 40\n')
+                f'time_step: {time_step:g}\npairs: virtual\ndetectors: {{A: 0, B: 1}}\nn_train: {n_train}\nn_val: {n_val}\nepochs: 40\n')
     return paths
 
 

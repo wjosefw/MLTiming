@@ -48,7 +48,8 @@ One NumPy array of your digitised waveforms, `(N, M, C)`: N events, M samples, C
 data: run.npy                 # the array: .npy, or .npz with the array under the key 'data'
 out: prepared                 # where everything goes
 time_step: 0.2                # sampling step, ns
-detectors: {A: 0, B: 1}       # name: channel (default: every channel)
+pairs: virtual                # virtual: every channel is a detector; real: channels in twos, timed then copy
+detectors: {A: 0, B: 1}       # optional, to name or choose channels (default: as `pairs` reads them)
 n_train: 15000                # training singles per detector (default 15000)
 n_val: 5000                   # validation singles per detector (default 5000)
 epochs: 500                   # any training setting
@@ -70,7 +71,8 @@ Every setting is checked before a command does any work. The data keys, all opti
 
 | Key | What it is |
 |---|---|
-| `data`, `out`, `time_step` | the array, the output folder (both relative to the experiment file), the sampling step (ns) |
+| `data`, `out`, `time_step` | required: the array, the output folder (both relative to the experiment file), the sampling step (ns) |
+| `pairs` | required: `virtual` (each pulse is its own copy) or `real` (a recorded copy of each pulse, with `copy_delay_ns`); see [Virtual or real pairs](#virtual-or-real-pairs). It also says what the channels are |
 | `detectors` | `{name: channel}` or `{name: [timed, copy]}`. Default, from `pairs`: virtual, every channel is a detector; real, the channels in twos, timed then copy ((0, 1), (2, 3), …) |
 | `n_train`, `n_val` | training and validation singles per detector (15000, 5000) |
 | `n_events` | use only the first events of the array (default all) |
@@ -132,7 +134,7 @@ The two are the same within the fit errors (one seed), and the shared model take
 
 Every training pair is a pulse and a copy of it, each delayed by its own random whole number of samples; the label is the time difference of the two. The two kinds of pairs differ only in the copy.
 
-By default (`pairs: virtual`) the copy is the pulse itself: one record per detector is enough. The two members then carry the same noise, so the loss cannot see noise that the network amplifies.
+With `pairs: virtual` the copy is the pulse itself: one record per detector is enough. The two members then carry the same noise, so the loss cannot see noise that the network amplifies.
 
 With `pairs: real` the copy is a second recording of the pulse (detectors given as `[timed, copy]` channels), for example the detector signal split into two digitizer channels with a cable between them: the same pulse, its own electronic noise, and a fixed delay, so the label is exact whatever the delay. Without `detectors`, `pairs` says what the channels are: with `virtual` every channel is a detector, with `real` they go in twos, timed then copy, so an `(N, M, 2)` array is two detectors for virtual pairs and one detector with its copy for real pairs (switching `pairs` then means `mltiming prepare` again). Detectors given as `[timed, copy]` also train with virtual pairs (on the timed channel), with no new `prepare`. The copy delay is yours to give, `copy_delay_ns` (ns, copy after timed channel, one value or one per detector), for example from the cable length. Training also measures it at 5, 10 and 20 % of the maximum, stores it in the checkpoint, and warns if the data disagree with the given value by more than 50 ps (every label would be off by the difference: channels and connectors can add their own offset to the cable's), if the measured delay changes with the level by more than 20 ps (the copy's edge has another shape), or if the measured delay is a whole number of samples (both records are then sampled at the same phase; a delay away from whole and half samples is better). The window is measured on the timed channel.
 
