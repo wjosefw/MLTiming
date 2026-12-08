@@ -66,9 +66,9 @@ def test_prepare_two_detectors(coincidences, tmp_path):
                                        n_train=1000, n_val=200))
     info = P.prepare(cfg, ev, figure=False)
     out = tmp_path / 'out'
-    test, tr, va = np.load(out / 'test.npz')['data'], np.load(out / 'ch0_train.npz')['data'], np.load(out / 'ch0_val.npz')['data']
+    test, tr, va = (np.load(out / f)['data'] for f in ('test_ch0_ch1.npz', 'ch0_train.npz', 'ch0_val.npz'))
     assert test.shape[1:] == (M, 2) and tr.shape == (1000, M) and va.shape == (200, M)
-    assert info['test']['n'] == len(test) and 0.17 < len(test) / len(x) < 0.25     # (0.6 x 0.76)^2 in both gates
+    assert info['test']['ch0 - ch1']['n'] == len(test) and 0.17 < len(test) / len(x) < 0.25   # (0.6 x 0.76)^2 in both gates
     assert np.allclose(np.median(test.max(1)), 1, atol=0.05) and (test[:, :, 1].max(1) > 0.5).all()
     seen = {r.tobytes() for r in test[:, :, 0]}                                     # singles never in the test set
     assert not any(r.tobytes() in seen for r in np.concatenate([tr, va]))
@@ -87,7 +87,9 @@ def test_real_pairs_layout(tmp_path):
                                        detectors={'A': [0, 1], 'B': [2, 3]}, n_train=500, n_val=100))
     info = P.prepare(cfg, ev, figure=False)
     assert np.load(tmp_path / 'out' / 'A_train.npz')['data'].shape == (500, M, 2)
-    assert np.load(tmp_path / 'out' / 'test.npz')['data'].shape[1:] == (M, 4) and info['test']['channels'] == [0, 1, 2, 3]
+    t = info['test']['A - B']
+    assert np.load(tmp_path / 'out' / 'test_A_B.npz')['data'].shape[1:] == (M, 4) and t['channels'] == [0, 1, 2, 3]
+    assert t['timed'] == [0, 2]
 
 
 def test_only_positive_baseline_subtracted_pulses(coincidences, tmp_path):
@@ -128,11 +130,11 @@ def test_splits_use_every_event_outside_the_test_set(coincidences, tmp_path):
                                        n_test=200, n_train=3000, n_val=1000))
     info = P.prepare(cfg, ev, figure=False)
     tr, va = np.load(tmp_path / 'out' / 'ch0_train.npz')['data'], np.load(tmp_path / 'out' / 'ch0_val.npz')['data']
-    seen = {r.tobytes() for r in np.load(tmp_path / 'out' / 'test.npz')['data'][:, :, 0]}
+    seen = {r.tobytes() for r in np.load(tmp_path / 'out' / 'test_ch0_ch1.npz')['data'][:, :, 0]}
     assert not any(r.tobytes() in seen for r in np.concatenate([tr, va]))
     n = info['in_gate']['ch0'] - 200                              # singles available: the gate minus the test set
     assert len(tr) + len(va) == min(n, 4000) and len(va) > 0
-    assert len(tr) + len(va) > info['in_gate']['ch0'] - info['coincidences']   # some coincidences are singles
+    assert len(tr) + len(va) > info['in_gate']['ch0'] - info['test']['ch0 - ch1']['coincidences']   # some are singles
     cfg, ev = P.load_dataset(write_yaml(tmp_path, data=str(path), out=str(tmp_path / 'out'), time_step=0.2,
                                        n_train=100000, n_val=1))         # too few singles: the ratio leaves no validation
     with pytest.raises(ValueError, match='too few'):
@@ -147,3 +149,23 @@ def test_next_steps_of_one_detector(coincidences, tmp_path):
     info = P.prepare(cfg, ev, figure=False)
     steps = P.next_steps(cfg, info)
     assert not any(line.startswith('mltiming run') for line in steps.splitlines()) and 'mltiming train' in steps
+
+
+def test_test_coincidences_per_detector_pair(tmp_path):
+    """Three detectors: each pair's test set holds the events with both in their gates, whatever the third does;
+    a detector's training singles are in none of its pairs' test sets."""
+    rng = np.random.default_rng(5)
+    n = 6000
+    x = np.stack([pulses(spectrum(n, rng), rng) for _ in range(3)], -1)
+    np.save(tmp_path / 'three.npy', x)
+    cfg, ev = P.load_dataset(write_yaml(tmp_path, data='three.npy', out='out', time_step=0.2, n_train=500, n_val=100))
+    info = P.prepare(cfg, ev, figure=False)
+    assert list(info['test']) == ['ch0 - ch1', 'ch0 - ch2', 'ch1 - ch2']
+    for pair, t in info['test'].items():
+        test = np.load(tmp_path / 'out' / t['file'])['data']
+        assert test.shape[1:] == (M, 2) and len(test) == t['n']
+        assert 0.17 < t['coincidences'] / n < 0.25                  # two gates, not three: (0.6 x 0.76)^2
+    train = np.load(tmp_path / 'out' / 'ch2_train.npz')['data']
+    for f in ('test_ch0_ch2.npz', 'test_ch1_ch2.npz'):
+        seen = {r.tobytes() for r in np.load(tmp_path / 'out' / f)['data'][:, :, 1]}
+        assert not any(r.tobytes() in seen for r in train)

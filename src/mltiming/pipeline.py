@@ -21,8 +21,8 @@ Each step is skipped when its output exists and was made from the same settings 
 adding a model to the list trains only that one, and changing a dataset setting reruns everything after it.
 
 Output in `out`: prepare's and reference's files, models/ (checkpoints and training figures), results.json and
-results.md: the CTR of LED, CFD and every model on the held-out half of the coincidences (the reference's settings
-are chosen on the other half) and on all of them.
+results.md: for each detector pair, the CTR of LED, CFD and every model on the held-out half of its test coincidences
+(the reference's settings are chosen on the other half) and on all of them.
 """
 import hashlib
 import itertools
@@ -184,20 +184,17 @@ def run(path, device=None):
             save()
         checkpoints[m, p, d] = ckpt
 
-    # 4. timing and the table
-    x = np.load(os.path.join(out, 'test.npz'))['data']
-    chs = info['test']['channels']
-    timed = {d: chs.index(c) for d, c in ref['timed_channels'].items()}
-    times, settings = {}, {}                                  # each detector's model timed once
-    for (m, p, d), ckpt in checkpoints.items():
-        model = load_checkpoint(ckpt, device)
-        times[m, p, d] = predict(model, x[:, :, timed[d]], device=device, time_step=info['time_step'])
+    # 4. timing and the table: each pair's test coincidences, every model on its detector's timed channel
+    models_loaded, settings = {}, {}
+    for key, ckpt in checkpoints.items():
+        models_loaded[key] = model = load_checkpoint(ckpt, device)
         meta = model[1]
-        settings[m, p, d] = (f"{meta['epochs']} epochs, window {meta['before_samples']} + {meta['after_samples']} "
-                             f"samples, delays to {meta['max_delay_ns']:.3g} ns")
+        settings[key] = (f"{meta['epochs']} epochs, window {meta['before_samples']} + {meta['after_samples']} "
+                         f"samples, delays to {meta['max_delay_ns']:.3g} ns")
     results = {}
-    for a, b in itertools.combinations(timed, 2):
-        pair = f'{a} - {b}'
+    for pair, t in info['test'].items():
+        a, b = t['detectors']
+        x = np.load(os.path.join(out, t['file']))['data']
         rows = []
         for meth, r in ref['pairs'][pair].items():
             if meth in ('LED', 'CFD'):
@@ -207,7 +204,8 @@ def run(path, device=None):
                 rows.append(dict(method=meth, setting=setting, **{k: r[k] for k in
                                                                   ('ctr_held_out', 'err_held_out', 'ctr_all', 'err_all')}))
         for m, p in itertools.product(models, pairs):
-            ta, tb = times[m, p, a], times[m, p, b]
+            ta, tb = (predict(models_loaded[m, p, d], x[:, :, k], device=device, time_step=info['time_step'])
+                      for d, k in zip((a, b), t['timed']))
             tof = ta - tb
             held, err_held = R.ctr(tof[1::2])
             full, err_full = R.ctr(tof)

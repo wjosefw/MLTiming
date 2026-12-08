@@ -174,8 +174,9 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     detectors' pulses). The pair generator then measures what it needs on train_pulses (Pairs.fit; real pairs: the
     copy delay, checked against copy_delay_ns).
 
-    Saves output_dir/name.pt and name.json, and figures_dir (default output_dir/figures)/name_{loss,val_delays,
-    val_error}.png.
+    Steps: check_training_pulses, crop_window, the pair generator (fit, draw), pair_features, build_metadata,
+    train_loop, save_trained. Saves output_dir/name.pt and name.json, and figures_dir (default
+    output_dir/figures)/name_{loss,val_delays,val_error}.png.
     Returns (model, metadata, history), history as train_loop's.
     """
     cfg = config or Config()
@@ -184,48 +185,22 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     for c in (spec, pair_cls):
         c.check(cfg)
     figures_dir = os.path.join(output_dir, 'figures') if figures_dir is None else figures_dir
-    two = pair_cls.records > 1
-    for split, x in (('training', train_pulses), ('validation', val_pulses)):
-        if two and (np.ndim(x) != 3 or np.shape(x)[2] != pair_cls.records):
-            raise ValueError(f'{cfg.pairs.capitalize()} pairs need {pair_cls.records} records per detector, (N, M, '
-                             f'{pair_cls.records}): the timed channel first. The {split} pulses have shape {np.shape(x)}.')
-        if not two and np.ndim(x) != 2:
-            raise ValueError(f'{cfg.pairs.capitalize()} pairs need one record per detector, (N, M). The {split} pulses '
-                             f'have shape {np.shape(x)}: pick one channel, or set pairs to real for (N, M, 2) copies.')
-    check_pulses(train_pulses, f'{name} (training)')
-    check_pulses(val_pulses, f'{name} (validation)')
-    train_pulses = _crossing(train_pulses, two, cfg.threshold, f'{name} (training)')
-    val_pulses = _crossing(val_pulses, two, cfg.threshold, f'{name} (validation)')
-    timed = train_pulses[:, :, 0] if two else train_pulses
+    train_pulses, val_pulses = check_training_pulses(train_pulses, val_pulses, cfg, name)
     set_seed(cfg.seed)
-    # Crop and delays: measured on the (timed) training pulses unless set in the config
-    window = None
-    if None in (cfg.before_ns, cfg.after_ns, cfg.max_delay_ns):
-        window = window_from_singles(timed, cfg.time_step, cfg.threshold)
-    before = window['before'] if cfg.before_ns is None else cfg.before
-    after = window['after'] if cfg.after_ns is None else cfg.after
-    max_delay = window['max_delay_ns'] if cfg.max_delay_ns is None else cfg.max_delay_ns
-    if before + after < spec.min_points:
-        print(f'{name}: the {cfg.model_type} needs at least {spec.min_points} samples; {spec.min_points - before - after} '
-              'more baseline samples added before the crossing (extra baseline does not hurt timing)', flush = True)
-        before = spec.min_points - after
+    timed = train_pulses[:, :, 0] if pair_cls.records > 1 else train_pulses
+    before, after, max_delay, window = crop_window(timed, cfg, name)
 
     # Pairs (pairs.py): measured on the training pulses, then drawn for training and validation
     generator = pair_cls(cfg, before, after, max_delay, name)
     extra = generator.fit(train_pulses)
     train, y_train = generator.draw(train_pulses, 'train')
     val, y_val = generator.draw(val_pulses, 'val')
-
     source = 'from the config' if window is None else (f"measured: baseline noise {100 * window['noise_sd']:.2f} % of "
                                                          f"the maximum, crop ends at {100 * window['end_level']:.0f} % of the edge")
     print(f'{name}: {len(train_pulses)} training and {len(val_pulses)} validation pulses ({cfg.pairs} pairs). Window '
           f'{before} + {after} samples, delays up to {max_delay:g} ns ({source})', flush = True)
 
-    params = None
-    if spec.features == 'moments':
-        order, method = cfg.setting('moments_order'), cfg.setting('normalization_method')
-        train, params = normalize(moments(train, order = order), method = method)
-        val = apply_normalization(moments(val, order = order), params, method = method)
+    train, val, params = pair_features(train, val, cfg)
     metadata = build_metadata(cfg, before, after, max_delay, window, params, detectors)
     metadata.update(extra)
     # plugin files relative to the checkpoint: they move together (inference.load_checkpoint)
@@ -237,23 +212,78 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     print(f'{cfg.model_type}: {count_parameters(model)} parameters')
     optimizer = torch.optim.AdamW(model.parameters(), lr = cfg.learning_rate)
 
+    def redraw():
+        pairs, labels = generator.draw(train_pulses, 'train')
+        return make_loader(model_features(pairs, metadata), labels, batch_size = cfg.batch_size, shuffle = True)
     os.makedirs(figures_dir, exist_ok = True)
-    redraw = None
-    if generator.redraw:
-        def redraw():
-            pairs, labels = generator.draw(train_pulses, 'train')
-            return make_loader(model_features(pairs, metadata), labels, batch_size = cfg.batch_size, shuffle = True)
     history = train_loop(model, optimizer, train_loader, val_loader, cfg.epochs, device = device,
                          loss_plot = os.path.join(figures_dir, f'{name}_loss.png'), log_every = log_every,
-                         redraw = redraw)
+                         redraw = redraw if generator.redraw else None)
+    save_trained(model, metadata, history, y_val, name, output_dir, figures_dir)
+    return model, metadata, history
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# The steps of train_model
+# ----------------------------------------------------------------------------------------------------------------------
+def check_training_pulses(train_pulses, val_pulses, cfg, name = 'model'):
+    """The training and validation pulses as the config's pair generator needs them: shape ((N, M), or (N, M, records)
+    with the timed channel first), positive and max-normalised (data.check_pulses), and without the pulses that never
+    cross the threshold (ValueError if fewer than MIN_CROSSING of them cross). Returns (train_pulses, val_pulses)."""
+    pair_cls = components(cfg)[1]
+    k = pair_cls.records
+    for split, x in (('training', train_pulses), ('validation', val_pulses)):
+        if k > 1 and (np.ndim(x) != 3 or np.shape(x)[2] != k):
+            raise ValueError(f'{cfg.pairs.capitalize()} pairs need {k} records per detector, (N, M, {k}): the timed '
+                             f'channel first. The {split} pulses have shape {np.shape(x)}.')
+        if k == 1 and np.ndim(x) != 2:
+            raise ValueError(f'{cfg.pairs.capitalize()} pairs need one record per detector, (N, M). The {split} pulses '
+                             f'have shape {np.shape(x)}: pick one channel, or set pairs to real for (N, M, 2) copies.')
+    check_pulses(train_pulses, f'{name} (training)')
+    check_pulses(val_pulses, f'{name} (validation)')
+    return (_crossing(train_pulses, k > 1, cfg.threshold, f'{name} (training)'),
+            _crossing(val_pulses, k > 1, cfg.threshold, f'{name} (validation)'))
+
+
+def crop_window(timed, cfg, name = 'model'):
+    """The crop (before, after: samples around the edge sample) and the max pair delay (ns): from the config, or,
+    where it leaves them unset, measured on the timed training pulses (preprocessing.window_from_singles); baseline
+    samples are added before the crossing if the model type needs a longer crop (min_points). Returns
+    (before, after, max_delay, window), window the measurement (None if the config sets all three)."""
+    spec = components(cfg)[0]
+    window = None
+    if None in (cfg.before_ns, cfg.after_ns, cfg.max_delay_ns):
+        window = window_from_singles(timed, cfg.time_step, cfg.threshold)
+    before = window['before'] if cfg.before_ns is None else cfg.before
+    after = window['after'] if cfg.after_ns is None else cfg.after
+    max_delay = window['max_delay_ns'] if cfg.max_delay_ns is None else cfg.max_delay_ns
+    if before + after < spec.min_points:
+        print(f'{name}: the {cfg.model_type} needs at least {spec.min_points} samples; {spec.min_points - before - after} '
+              'more baseline samples added before the crossing (extra baseline does not hurt timing)', flush = True)
+        before = spec.min_points - after
+    return before, after, max_delay, window
+
+
+def pair_features(train, val, cfg):
+    """What the model type reads from the training and validation pairs (N, F, 2): the pairs themselves ('crop'), or
+    their moments normalised by the training pairs' statistics ('moments'). Returns (train, val, params), params the
+    normalisation (None for 'crop'), stored in the metadata for inference."""
+    if components(cfg)[0].features == 'crop':
+        return train, val, None
+    order, method = cfg.setting('moments_order'), cfg.setting('normalization_method')
+    train, params = normalize(moments(train, order = order), method = method)
+    return train, apply_normalization(moments(val, order = order), params, method = method), params
+
+
+def save_trained(model, metadata, history, y_val, name, output_dir, figures_dir):
+    """Save the checkpoint (output_dir/name.pt and .json), print the last epoch's validation MAE and save the
+    validation figures (figures_dir/name_val_{delays,error}.png)."""
     save_checkpoint(model, metadata, os.path.join(output_dir, name))
     print('Saved', os.path.join(output_dir, f'{name}.pt'))
-
     pred = history['val_predictions'][-1]
     error = (pred[:, 0] - pred[:, 1]) - y_val
     print(f'{name}: validation MAE {np.mean(np.abs(error)):.4f} ns')
     _validation_figures(pred[:, 0] - pred[:, 1], y_val, os.path.join(figures_dir, name))
-    return model, metadata, history
 
 
 MIN_CROSSING = 0.5   # train_model stops if fewer than this share of the pulses cross the threshold

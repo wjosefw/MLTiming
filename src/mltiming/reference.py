@@ -2,8 +2,8 @@
 
     mltiming reference dataset.yaml
 
-Reads `out/test.npz` and `out/info.json` (mltiming prepare's output; the YAML's `out`) and times every detector pair on
-its timed channel with the package's classical methods:
+Reads `out/info.json` and each detector pair's test coincidences `out/test_{a}_{b}.npz` (mltiming prepare's output; the
+YAML's `out`) and times them on each detector's timed channel with the package's classical methods:
   LED  mltiming.traditional.leading_edge_time at one level for both detectors, LED_LEVELS (fractions of the maximum:
        the pulses are max-normalised, so this is a constant-fraction leading edge)
   CFD  mltiming.traditional.cfd_time, one (fraction, delay) for both detectors over CFD_FRACTIONS x whole-sample
@@ -18,7 +18,6 @@ on those data (2026-12-07), so the settings are shared.
 
 Output in `out`: reference.json (settings, CTRs, the full scans) and reference.png (the scans, the held-out TOF).
 """
-import itertools
 import json
 import os
 import time
@@ -144,7 +143,11 @@ def plot(results, tofs, path):
         ax.set_ylabel('CFD fraction (%)')
         plt.sca(row[2])
         for m in ('LED', 'CFD'):
-            plot_coincidence(tofs[pair][m][1::2], label=f'{m} (held-out half)')
+            if np.isfinite(results[pair][m]['ctr_held_out']):
+                plot_coincidence(tofs[pair][m][1::2], label=f'{m} (held-out half)')
+            else:                                         # no CTR on the held-out half (ctr): no fit to draw
+                row[2].plot([], [], ' ', label=f'{m}: no CTR on the held-out half')
+        row[2].legend(fontsize=8)
         row[2].set_xlabel(r'$\Delta t$ - offset (ns)')
         row[2].set_ylabel('Counts')
     fig.tight_layout()
@@ -158,16 +161,15 @@ def reference(out):
     with open(os.path.join(out, 'info.json')) as f:
         info = json.load(f)
     if 'test' not in info:
-        raise ValueError(f'{out}: no test set (mltiming prepare writes one for two or more detectors)')
-    ts, chs = info['time_step'], info['test']['channels']
-    timed = {d: chs.index(c[0] if isinstance(c, list) else c) for d, c in info['detectors'].items()}
-    x = np.load(os.path.join(out, 'test.npz'))['data']
+        raise ValueError(f'{out}: no test set (mltiming prepare writes one per pair of detectors)')
+    ts = info['time_step']
     results, tofs = {}, {}
-    for a, b in itertools.combinations(timed, 2):
+    for pair, t in info['test'].items():
         t0 = time.time()
-        pair = f'{a} - {b}'
-        results[pair], tofs[pair] = reference_pair(np.asarray(x[:, :, timed[a]], np.float64),
-                                                   np.asarray(x[:, :, timed[b]], np.float64), ts)
+        x = np.load(os.path.join(out, t['file']))['data']
+        ka, kb = t['timed']
+        results[pair], tofs[pair] = reference_pair(np.asarray(x[:, :, ka], np.float64),
+                                                   np.asarray(x[:, :, kb], np.float64), ts)
         results[pair]['coincidences'] = len(x)
         print(f'{pair}: {len(x)} coincidences ({time.time() - t0:.0f} s)')
         for m, r in results[pair].items():
@@ -175,7 +177,7 @@ def reference(out):
                 s = ', '.join(f'{k} {v:g}' for k, v in r['setting'].items())
                 print(f"  {m}: {s}; CTR {r['ctr_held_out']:.1f} +/- {r['err_held_out']:.1f} ps (held-out half), "
                       f"{r['ctr_all']:.1f} +/- {r['err_all']:.1f} ps (all events)")
-    res = dict(time_step=ts, timed_channels={d: chs[k] for d, k in timed.items()}, pairs=results)
+    res = dict(time_step=ts, pairs=results)
     with open(os.path.join(out, 'reference.json'), 'w') as f:
         json.dump(res, f, indent=1)
     plot(results, tofs, os.path.join(out, 'reference.png'))

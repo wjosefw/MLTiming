@@ -11,15 +11,16 @@ Steps:
                integration_window[1] after it, within the record (default [150, 500]).
   3. gate      per detector [lo, hi] in that energy, from the YAML; else measured: the 511 keV photopeak, fitted as a
                Gaussian on a linear background, and the gate is its mean +- gate_fwhm x FWHM / 2 (default 1 FWHM wide).
-  4. splits    test = coincidences, events with every detector in its gate (time order, n_test of them, default
-               all); training singles of a detector = events with it in its gate but not in the test set (time
-               order: n_train, then n_val; if fewer, split in that ratio; an error if a split would be empty). Real
-               pairs: a detector is (timed channel, copy), gated on the timed one.
+  4. splits    test coincidences per detector pair: the events with both detectors in their gates, whatever the
+               others (time order, n_test of them per pair, default all); training singles of a detector = events
+               with it in its gate that are in none of its pairs' test sets (time order: n_train, then n_val; if
+               fewer, split in that ratio; an error if a split would be empty). Real pairs: a detector is (timed
+               channel, copy), gated on the timed one.
   5. pulses    normalised by mltiming's normalize_by_max; pulses with no crossing of `threshold`
                (mltiming's crop reference) are dropped.
 
-Output (`out:`): {detector}_train.npz, {detector}_val.npz ((N, M), or (N, M, 2) for real pairs), test.npz (N, M, C) with
-the detectors' channels in order, each with its `time_step` recorded (so no command needs it again), energy.png
+Output (`out:`): {detector}_train.npz, {detector}_val.npz ((N, M), or (N, M, 2) for real pairs), test_{a}_{b}.npz per
+detector pair (N, M, C) with the two detectors' channels (a's, then b's), each with its `time_step` recorded (so no command needs it again), energy.png
 (spectra, photopeak fits, gates) and info.json (every setting as used, the photopeaks, the counts). The commands to
 train and evaluate are printed at the end.
 
@@ -35,6 +36,7 @@ YAML keys (only `data`, `out` and `time_step` are required):
   threshold           0.1 (also the crop threshold of the models trained by `mltiming run`)
 plus, for `mltiming run`, what to train: models, pairs, train (see mltiming.pipeline).
 """
+import itertools
 import json
 import os
 
@@ -258,7 +260,6 @@ def prepare(cfg, x, figure=True):
         else:
             gates[d], peaks[d] = measured_gate(E[d], (cfg.get('photopeak_search') or {}).get(d), cfg['gate_fwhm'])
     ing = {d: (E[d] > gates[d][0]) & (E[d] < gates[d][1]) for d in dets}
-    both = np.all([ing[d] for d in dets], axis=0) if len(dets) > 1 else np.zeros(n, bool)
 
     def load(idx, chs):
         """Max-normalised pulses (n, M, len(chs)); those every channel times."""
@@ -274,21 +275,28 @@ def prepare(cfg, x, figure=True):
                 photopeak={d: (None if p is None else dict(mean=p['mean'], sigma=p['sigma'],
                                                              resolution_fwhm=2.35482 * p['sigma'] / p['mean']))
                            for d, p in peaks.items()},
-                in_gate={d: int(ing[d].sum()) for d in dets}, coincidences=int(both.sum()))
+                in_gate={d: int(ing[d].sum()) for d in dets})
     def save(path, pulses):
         np.savez(path, data=pulses.astype(np.float32), time_step=cfg['time_step'])
 
-    in_test = np.zeros(n, bool)
+    in_test = {d: np.zeros(n, bool) for d in dets}                 # events in a test set of one of d's pairs
     if len(dets) > 1:
+        info['test'] = {}
+    for a, b in itertools.combinations(dets, 2):
+        both = ing[a] & ing[b]
         idx = np.flatnonzero(both)[:cfg.get('n_test')]
-        in_test[idx] = True
-        chs = [c for ch in dets.values() for c in channels(ch)]
+        for d in (a, b):
+            in_test[d][idx] = True
+        chs = channels(dets[a]) + channels(dets[b])
         test, dropped = load(idx, chs)
-        save(os.path.join(out, 'test.npz'), test)
-        info['test'] = dict(n=len(test), channels=chs, dropped_no_crossing=dropped)
+        file = f'test_{a}_{b}.npz'
+        save(os.path.join(out, file), test)
+        info['test'][f'{a} - {b}'] = dict(detectors=[a, b], file=file, n=len(test), channels=chs,
+                                          timed=[0, len(channels(dets[a]))], coincidences=int(both.sum()),
+                                          dropped_no_crossing=dropped)
     nt, nv = cfg['n_train'], cfg['n_val']
     for d, ch in dets.items():
-        idx = np.flatnonzero(ing[d] & ~in_test)[:int(1.2 * (nt + nv))]        # spare for dropped pulses
+        idx = np.flatnonzero(ing[d] & ~in_test[d])[:int(1.2 * (nt + nv))]     # spare for dropped pulses
         p, dropped = load(idx, channels(ch))
         p = p[:nt + nv]
         p = p[:, :, 0] if not isinstance(ch, list) else p
@@ -346,10 +354,11 @@ def next_steps(cfg, info):
     for d in dets:
         lines.append(f'mltiming train --data {out}/{d}_train.npz --val-data {out}/{d}_val.npz --name CNN_virtual_{d}'
                      + (' --channels 0' if real else ''))
-    if 'test' in info and len(dets) == 2:
-        ch = [info['test']['channels'].index(timed(info['detectors'][d])) for d in dets]
-        lines.append(f'mltiming infer --checkpoint models/CNN_virtual_{dets[0]} models/CNN_virtual_{dets[1]} '
-                     f'--data {out}/test.npz --channels {ch[0]} {ch[1]}')
+    for t in info.get('test', {}).values():
+        a, b = t['detectors']
+        lines.append(f'mltiming infer --checkpoint models/CNN_virtual_{a} models/CNN_virtual_{b} --data {out}/{t["file"]}'
+                     + (f' --channels {t["timed"][0]} {t["timed"][1]}' if real else '')
+                     + f' --output predictions/{a}_{b}.txt')
     return '\n'.join(lines)
 
 
@@ -369,6 +378,6 @@ def summary(info):
         peak = '' if p is None else f", photopeak {p['mean']:.4g} ({100 * p['resolution_fwhm']:.1f} % FWHM)"
         print(f"{d}: gate {info['gate'][d][0]:.4g} - {info['gate'][d][1]:.4g} ({info['gate_source'][d]}){peak}; "
               f"{info['in_gate'][d]} in the gate; {info[d]['train']} training, {info[d]['val']} validation singles")
-    if 'test' in info:
-        print(f"test: {info['test']['n']} coincidences ({info['coincidences']} in every gate)")
+    for pair, t in info.get('test', {}).items():
+        print(f"test {pair}: {t['n']} coincidences ({t['coincidences']} with both in their gates)")
 

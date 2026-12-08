@@ -26,8 +26,11 @@ def dataset(tmp_path, detectors, n=3000, seed=0):
                   rng.normal(0, 1, (n, M)).astype(np.float32) for c in chs], -1)
     out = tmp_path / 'out'
     out.mkdir()
-    np.savez(out / 'test.npz', data=x, time_step=TS)
-    json.dump(dict(time_step=TS, detectors=detectors, test=dict(n=n, channels=chs)), open(out / 'info.json', 'w'))
+    (a, ca), (b, cb) = detectors.items()                               # one pair, as prepare writes it
+    ka = len(ca) if isinstance(ca, list) else 1
+    np.savez(out / f'test_{a}_{b}.npz', data=x, time_step=TS)
+    test = {f'{a} - {b}': dict(detectors=[a, b], file=f'test_{a}_{b}.npz', n=n, channels=chs, timed=[0, ka])}
+    json.dump(dict(time_step=TS, detectors=detectors, test=test), open(out / 'info.json', 'w'))
     (tmp_path / 'dataset.yaml').write_text('out: out\n')
     return str(tmp_path / 'dataset.yaml'), out
 
@@ -47,7 +50,6 @@ def test_real_pairs_time_the_first_channel(tmp_path):
     path, out = dataset(tmp_path, {'A': [0, 1], 'B': [2, 3]})
     R.run_reference(path)
     res = json.load(open(out / 'reference.json'))
-    assert res['timed_channels'] == {'A': 0, 'B': 2}
     assert res['pairs']['A - B']['LED']['ctr_held_out'] == pytest.approx(333, rel=0.1)
 
 

@@ -32,7 +32,7 @@ def test_one_model_type_then_another(dataset):
     assert res['methods'][0]['ctr_held_out'] == pytest.approx(333, rel=0.15)      # LED
     assert res['methods'][1]['ctr_held_out'] == pytest.approx(333, rel=0.15)      # CFD
     out = dataset / 'out'
-    assert {'results.md', 'results.json', 'reference.json', 'run.json', 'test.npz'} <= set(os.listdir(out))
+    assert {'results.md', 'results.json', 'reference.json', 'run.json', 'test_ch0_ch1.npz'} <= set(os.listdir(out))
     ckpt = out / 'models' / 'CNN_virtual_ch0.pt'
     stamp = ckpt.stat().st_mtime_ns
 
@@ -83,3 +83,24 @@ def test_run_warns_about_settings_no_listed_model_reads(dataset):
     base = dict(data='run.npy', out='out', time_step=0.2)
     with pytest.warns(UserWarning, match='kan_architecture'):
         RUN.run_config(write_yaml(dataset, **base, models=['CNN', 'MLP'], train={'num_neurons': 8, 'kan_architecture': [3, 2, 1]}))
+
+
+def test_every_detector_pair(tmp_path):
+    """Three detectors: one model each, every pair timed on its own test coincidences."""
+    rng = np.random.default_rng(1)
+    n = 4000
+    t0 = 60 + rng.uniform(0, 20, n)
+    x = np.stack([spectrum(n, rng)[:, None] * pulses(t0 + rng.normal(0, SIGMA / TS, n), rng) for _ in range(3)], -1)
+    np.save(tmp_path / 'three.npy', x.astype(np.float32))
+    path = write_yaml(tmp_path, data='three.npy', out='out', time_step=0.2, n_train=400, n_val=100,
+                      models=['CNN'], train={'epochs': 2})
+    res = RUN.run(path, device='cpu')
+    assert list(res) == ['ch0 - ch1', 'ch0 - ch2', 'ch1 - ch2']
+    info = json.load(open(tmp_path / 'out' / 'info.json'))
+    for pair, r in res.items():
+        assert [m['method'] for m in r['methods']] == ['LED', 'CFD', 'CNN, virtual pairs']
+        assert r['coincidences'] == info['test'][pair]['n']
+        assert r['methods'][0]['ctr_held_out'] == pytest.approx(333, rel=0.2)      # LED (CFD: no CTR on one pair)
+    assert sorted(os.listdir(tmp_path / 'out' / 'models')).count('CNN_virtual_ch2.pt') == 1
+    md = open(tmp_path / 'out' / 'results.md').read()
+    assert all(f'## {p} (' in md for p in res)
