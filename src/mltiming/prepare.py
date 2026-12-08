@@ -357,8 +357,7 @@ def next_steps(cfg, info):
     for t in info.get('test', {}).values():
         a, b = t['detectors']
         lines.append(f'mltiming infer --checkpoint models/CNN_virtual_{a} models/CNN_virtual_{b} --data {out}/{t["file"]}'
-                     + (f' --channels {t["timed"][0]} {t["timed"][1]}' if real else '')
-                     + f' --output predictions/{a}_{b}.txt')
+                     + (f' --channels {t["timed"][0]} {t["timed"][1]}' if real else ''))
     return '\n'.join(lines)
 
 

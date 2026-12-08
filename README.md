@@ -126,7 +126,7 @@ mltiming infer --checkpoint models/CNN_virtual_shared --data coinc_test.npz
 mltiming infer --time-step 0.2 --checkpoint models/CNN_virtual_ch0 models/CNN_virtual_ch1 --data coinc_test.npy
 ```
 
-For a coincidence, the command prints the CTR (FWHM of a Gaussian fit to the TOF distribution, over the peak ± 2.5 FWHM) and the offset between the detectors, and writes `t0 t1 tof` per event (ns) to `predictions/timing.txt` (`--output`) with the histogram next to it. The timestamps are in ns from the first sample, up to a constant of each model: only differences between detectors are meaningful. For files with more than two channels, choose the pair with `--channels` (for an `(N, M, 4)` real-pair file, the timed channels: `--channels 0 2`). A model trained on real pairs times one channel like any other.
+For a coincidence, the command prints the CTR (FWHM of a Gaussian fit to the TOF distribution, over the peak ± 2.5 FWHM) and the offset between the detectors, and with `--output timing.txt` writes `t0 t1 tof` per event (ns) to that file, with the histogram next to it as `timing.png` (one detector: its timestamps). The timestamps are in ns from the first sample, up to a constant of each model: only differences between detectors are meaningful. For files with more than two channels, choose the pair with `--channels` (for an `(N, M, 4)` real-pair file, the timed channels: `--channels 0 2`). A model trained on real pairs times one channel like any other.
 
 ### Settings
 
@@ -161,11 +161,11 @@ offset, fit = coincidence_resolution(tof)
 print(f'CTR {1000 * fit.fwhm:.1f} ps')
 ```
 
-The [quickstart notebook](notebooks/quickstart.ipynb) goes through the same steps on the sample data (or, without it, on synthetic coincidences), with plots of the crop and the virtual pairs, and compares MLTiming with leading-edge (LED) and constant-fraction (CFD) discrimination on the same test events.
+The [quickstart notebook](notebooks/quickstart.ipynb) goes through the same steps on synthetic coincidences, with plots of the crop and the virtual pairs, and compares MLTiming with leading-edge (LED) and constant-fraction (CFD) discrimination on the same test events.
 
 ## One model per detector, or one shared model
 
-Since training uses singles only, one model can also learn from the pulses of several detectors pooled (`--shared`), and then times all of them. On the sample data (CNN, 500 epochs, seed 42, as in the [quickstart](notebooks/quickstart.ipynb), delays up to 1.0 ns):
+Since training uses singles only, one model can also learn from the pulses of several detectors pooled (`--shared`), and then times all of them. On the paper's data (<sup>22</sup>Na between two LaBr<sub>3</sub>(Ce) detectors on PMTs, 0.2 ns; CNN, 500 epochs, seed 42, delays up to 1.0 ns):
 
 | Models | CTR (ps) | Training time |
 |---|---|---|
@@ -197,24 +197,12 @@ bias: false               # one of its own settings
 
 The names are then accepted as `model_type` / `models` and `pairs`, their settings as config keys (checked like any other), and the settings go into the checkpoint. A setting no chosen model type or pair generator reads is ignored with a warning when it is not at its default. A checkpoint also records its plugins (relative to its own folder: keep them together when moving them), so `mltiming infer` loads a plug-in model type by itself. `mltiming/models.py` and `mltiming/pairs.py` hold the four built-in model types and the two pair generators as examples.
 
-## Sample data
-
-> **TODO:** the sample data (`sample_data_pos0_{train,val,test}.npy`, 370 MB) is too large for the repository and will be published on Zenodo.
-
-The sample data is a coincidence measurement of a <sup>22</sup>Na source between two LaBr<sub>3</sub>(Ce) detectors coupled to PMTs, digitised at 5 GS/s (931 samples per pulse): `(N, 931, 2)` arrays of 15 000 training, 5 000 validation and 30 000 test events, max-normalised. The quickstart and the examples above expect it in `sample_data/`:
-
-```bash
-echo "time_step: 0.2" > sample.yaml
-mltiming train --config sample.yaml --data sample_data/sample_data_pos0_train.npy --val-data sample_data/sample_data_pos0_val.npy
-mltiming infer --time-step 0.2 --checkpoint models/CNN_virtual_ch0 models/CNN_virtual_ch1 --data sample_data/sample_data_pos0_test.npy
-```
-
 ## Repository layout
 
 | Path | Contents |
 |---|---|
 | [src/mltiming/](src/mltiming/) | the package: `preprocessing` (normalisation, crop, virtual and real pairs), `pairs` (the pair generators), `models` (the networks and model types), `training`, `inference`, `analysis` (Gaussian fits, CTR), `traditional` (LED, CFD), `data` (loading, detectors), `config` (training settings, plugins, the dataset file), `default.yaml` (the default settings), `prepare` (raw waveforms to singles and coincidences), `reference` (LED / CFD), `pipeline` (`mltiming run`), `cli`, `synthetic` (example data) |
-| [notebooks/](notebooks/) | `quickstart`: training, timing and the LED / CFD comparison on the sample data (or synthetic data) |
+| [notebooks/](notebooks/) | `quickstart`: training, timing and the LED / CFD comparison on synthetic data |
 | [tests/](tests/) | `pytest`, on synthetic pulses |
 | [docs/](docs/) | figures |
 

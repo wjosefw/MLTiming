@@ -14,13 +14,8 @@ venv/
 .DS_Store
 .env
 
-# Data, models and outputs (the sample data is downloaded separately, see the README)
-sample_data
-Pulsos15CM20250130_version2/
-Trained_Models/
+# Data, models and outputs
 models/
-predictions/
-figures/
 example_data/
 prepared/
 efficient_kan/

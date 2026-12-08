@@ -131,14 +131,11 @@ def infer(args):
             check_time_step(m[1], time_step)
         except ValueError as e:
             raise ValueError(f'{path}: {e}') from None
-    figure = os.path.splitext(args.output)[0] + '.png'
-    os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok = True)
-
+    plt.figure()
     if len(detectors) == 1:
         times = predict(models[0], detectors[0].pulses, time_step = time_step)
-        print(f'{detectors[0].label}: {len(times)} events')
-        np.savetxt(args.output, times, fmt = '%.6f', header = f't_{detectors[0].label} (ns)')
-        plt.figure()
+        print(f'{detectors[0].label}: {len(times)} events' + ('' if args.output else ' (--output saves their times)'))
+        columns, header = times, f't_{detectors[0].label} (ns)'
         plt.hist(times, bins = NBINS)
         plt.xlabel('Predicted time (ns)')
         plt.ylabel('Counts')
@@ -159,16 +156,19 @@ def infer(args):
             why = suspicious_ctr(tof, fit.fwhm, time_step)
             if why:
                 print(f'Warning: {why}. Check the TOF histogram.')
-        except RuntimeError as e:          # no CTR: the timestamps are still saved, and their histogram
+        except RuntimeError as e:          # no CTR: the timestamps (with --output) and their histogram
             print(f'No CTR: {e}')
             plt.hist(tof - np.median(tof[np.isfinite(tof)]), bins = NBINS)
             plt.xlabel(r'$\Delta t$ - median (ns)')
         plt.ylabel('Counts')
-        np.savetxt(args.output, np.column_stack([t0, t1, tof]), fmt = '%.6f',
-                   header = f't_{a.label} t_{b.label} tof (ns)')
-    plt.savefig(figure)
+        columns, header = np.column_stack([t0, t1, tof]), f't_{a.label} t_{b.label} tof (ns)'
+    if args.output:
+        figure = os.path.splitext(args.output)[0] + '.png'
+        os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok = True)
+        np.savetxt(args.output, columns, fmt = '%.6f', header = header)
+        plt.savefig(figure)
+        print('Saved', args.output, 'and', figure)
     plt.close()
-    print('Saved', args.output, 'and', figure)
 
 
 def prepare(args):
@@ -245,8 +245,8 @@ def main(argv = None):
     p.add_argument('--data', nargs = '+', required = True,
                    help = 'one (N, M) file, one (N, M, C) file, or two event-aligned (N, M) files')
     p.add_argument('--channels', nargs = '+', type = int, help = 'channels of an (N, M, C) file (one, or two for a coincidence)')
-    p.add_argument('--output', default = 'predictions/timing.txt',
-                   help = 'text file of the timestamps (and TOF); the histogram goes next to it as .png')
+    p.add_argument('--output', help = 'save the timestamps (and TOF) to this text file, and their histogram next to it '
+                                     'as .png (default: print only)')
     p.add_argument('--time-step', type = float,
                    help = 'sampling step of the data in ns, for files that do not record it (.npy); it must be the '
                           'step the checkpoints were trained at')

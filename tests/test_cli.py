@@ -27,7 +27,7 @@ def split_channels(path, tmp_path, split):
     return paths
 
 
-def test_coincidence_file_and_two_files_give_the_same_tof(coincidence_files, tmp_path):
+def test_coincidence_file_and_two_files_give_the_same_tof(coincidence_files, tmp_path, monkeypatch, capsys):
     out = tmp_path / 'models'
     run_train({s: [coincidence_files[s]] for s in ('train', 'val')}, out)
     assert (out / 'CNN_virtual_ch0.pt').exists() and (out / 'CNN_virtual_ch1.pt').exists() and (out / 'figures').is_dir()
@@ -41,6 +41,13 @@ def test_coincidence_file_and_two_files_give_the_same_tof(coincidence_files, tmp
     a, b = np.loadtxt(one), np.loadtxt(two)
     assert a.shape == (200, 3) and (tmp_path / 'one.png').exists()
     np.testing.assert_allclose(a, b)
+
+    # without --output: the CTR is printed, nothing is written
+    monkeypatch.chdir(tmp_path)
+    before = set(tmp_path.rglob('*'))
+    main(['infer', '--time-step', '0.2', '--checkpoint', str(out / 'CNN_virtual_ch0'), str(out / 'CNN_virtual_ch1'),
+          '--data', coincidence_files['test']])
+    assert 'CTR (FWHM)' in capsys.readouterr().out and set(tmp_path.rglob('*')) == before
 
 
 def test_train_one_detector_per_file_and_shared(coincidence_files, tmp_path):
