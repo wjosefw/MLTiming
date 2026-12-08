@@ -61,3 +61,14 @@ def test_cfd_time_is_nan_without_a_crossing():
     times = cfd_time(p, 0.2, 2.0, 0.2)
     assert np.isnan(times[1]) and np.isfinite(times[[0, 2]]).all()
 
+
+
+def test_tof_on_the_sampling_grid_is_flagged():
+    from mltiming.analysis import on_sampling_grid, suspicious_ctr
+    rng = np.random.default_rng(0)
+    lattice = 0.2 * rng.integers(-3, 4, 5000) + 0.013                  # every event at one phase of the 0.2 ns step
+    real = rng.normal(0, 0.14, 5000)                                   # a 330 ps CTR: every phase
+    assert on_sampling_grid(lattice, 0.2) and not on_sampling_grid(real, 0.2)
+    assert not on_sampling_grid(rng.normal(0, 0.02, 5000), 0.2)       # 47 ps on 0.2 ns: still spread over phases
+    assert 'sampling grid' in suspicious_ctr(lattice, 0.3, 0.2) and suspicious_ctr(real, 0.33, 0.2) is None
+    assert 'below 0.1' in suspicious_ctr(real, 0.015, 0.2)

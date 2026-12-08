@@ -18,8 +18,11 @@ venv/
 sample_data
 Pulsos15CM20250130_version2/
 Trained_Models/
+models/
 predictions/
 figures/
+example_data/
+prepared/
 efficient_kan/
 notebooks/*.png
 *.log

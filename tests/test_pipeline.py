@@ -26,6 +26,9 @@ def test_one_model_type_then_another(dataset):
                       models=['CNN'], train={'epochs': 2})
     res = RUN.run(path, device='cpu')['ch0 - ch1']
     assert [r['method'] for r in res['methods']] == ['LED', 'CFD', 'CNN, virtual pairs']
+    for d in ('ch0', 'ch1'):                              # each detector's own model settings
+        meta = json.load(open(dataset / 'out' / 'models' / f'CNN_virtual_{d}.json'))
+        assert f"{d}: 2 epochs, window {meta['before_samples']} + {meta['after_samples']} samples" in res['methods'][2]['setting']
     assert res['methods'][0]['ctr_held_out'] == pytest.approx(333, rel=0.15)      # LED
     assert res['methods'][1]['ctr_held_out'] == pytest.approx(333, rel=0.15)      # CFD
     out = dataset / 'out'
@@ -68,9 +71,15 @@ def test_run_config_errors(dataset):
                          (dict(train={'epochz': 1}), 'unknown config key'), (dict(train={'epochs': 'many'}), 'epochs must be'),
                          (dict(time_step='0.2ns'), 'time_step must be a number'), (dict(detectors=[0, 1]), 'detectors must be'),
                          (dict(pairs=['real']), r'\[timed, copy\]'), (dict(detectors={'A': 0}), 'one detector'),
-                         (dict(plugins=['missing.py']), 'no file')]:
+                         (dict(plugins=['missing.py']), 'no file'), (dict(n_train=0), 'n_train must be greater than 0')]:
         with pytest.raises((ValueError, FileNotFoundError), match=match):
             RUN.run_config(write_yaml(dataset, **{**base, **extra}))
     with pytest.raises(ValueError, match='copy_delay_ns'):
         RUN.run_config(write_yaml(dataset, **base, detectors={'A': [0, 1], 'B': [1, 0]}, pairs=['real']))
     assert not (dataset / 'out').exists()
+
+
+def test_run_warns_about_settings_no_listed_model_reads(dataset):
+    base = dict(data='run.npy', out='out', time_step=0.2)
+    with pytest.warns(UserWarning, match='kan_architecture'):
+        RUN.run_config(write_yaml(dataset, **base, models=['CNN', 'MLP'], train={'num_neurons': 8, 'kan_architecture': [3, 2, 1]}))

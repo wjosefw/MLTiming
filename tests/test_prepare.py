@@ -134,7 +134,16 @@ def test_splits_use_every_event_outside_the_test_set(coincidences, tmp_path):
     assert len(tr) + len(va) == min(n, 4000) and len(va) > 0
     assert len(tr) + len(va) > info['in_gate']['ch0'] - info['coincidences']   # some coincidences are singles
     cfg, ev = P.load_dataset(write_yaml(tmp_path, data=str(path), out=str(tmp_path / 'out'), time_step=0.2,
-                                       n_train=3000, n_val=0))
+                                       n_train=100000, n_val=1))         # too few singles: the ratio leaves no validation
     with pytest.raises(ValueError, match='too few'):
         P.prepare(cfg, ev, figure=False)
 
+
+
+def test_next_steps_of_one_detector(coincidences, tmp_path):
+    path, _ = coincidences
+    cfg, ev = P.load_dataset(write_yaml(tmp_path, data=str(path), out='out', time_step=0.2, detectors={'A': 0},
+                                       n_train=500, n_val=100))
+    info = P.prepare(cfg, ev, figure=False)
+    steps = P.next_steps(cfg, info)
+    assert not any(line.startswith('mltiming run') for line in steps.splitlines()) and 'mltiming train' in steps

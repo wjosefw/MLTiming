@@ -10,6 +10,7 @@ import importlib
 import importlib.util
 import math
 import os
+import warnings
 from dataclasses import dataclass, field, fields, replace
 
 import yaml
@@ -58,6 +59,20 @@ class Config:
 
 
 FIELDS = {f.name: f.type for f in fields(Config) if f.name not in ('settings', 'plugins')}
+POSITIVE = ('time_step', 'epochs', 'batch_size', 'learning_rate', 'before_ns', 'after_ns', 'max_delay_ns', 'gate_fwhm',
+            'n_events', 'n_train', 'n_val', 'n_test')
+FRACTION = ('threshold',)                # strictly between 0 and 1 (of the pulse maximum)
+
+
+def check_range(name, value, where = ''):
+    """ValueError if a POSITIVE setting is not > 0, or a FRACTION not in (0, 1)."""
+    if value is None:
+        return value
+    if name in POSITIVE and not value > 0:
+        raise ValueError(f'{where}{name} must be greater than 0 (got {value!r})')
+    if name in FRACTION and not 0 < value < 1:
+        raise ValueError(f'{where}{name} must be between 0 and 1 (a fraction of the pulse maximum; got {value!r})')
+    return value
 
 
 def components(cfg):
@@ -142,10 +157,11 @@ def load_plugins(plugins, base = '.'):
 # ----------------------------------------------------------------------------------------------------------------------
 # Training config
 # ----------------------------------------------------------------------------------------------------------------------
-def load_config(path = None, **overrides):
+def load_config(path = None, warn_unused = True, **overrides):
     """Config from the defaults, then the YAML file at `path` (if given), then the keyword overrides (None values are
-    ignored). Plugins are imported first; then every key is checked: unknown keys, wrong types, unknown model types
-    or pair generators, and what their own check finds, raise ValueError."""
+    ignored). Plugins are imported first; then every key is checked: unknown keys, wrong types or ranges, unknown model
+    types or pair generators, and what their own check finds, raise ValueError. A setting of another model type or
+    pair generator given a non-default value is ignored with a warning (warn_unused)."""
     values = {}
     where = f'{path}: ' if path else ''
     if path is not None:
@@ -167,7 +183,7 @@ def load_config(path = None, **overrides):
         raise ValueError(f"{where}unknown config key(s): {', '.join(unknown)}. Known: "
                          f"{', '.join(sorted(set(FIELDS) | set(declared) | {'plugins'}))}.")
     for k, v in values.items():
-        values[k] = typed(k, v, FIELDS[k], where)
+        values[k] = check_range(k, typed(k, v, FIELDS[k], where), where)
     for k, v in settings.items():
         default = declared.get(k)
         if default is not None and not isinstance(default, (list, tuple)):
@@ -175,7 +191,20 @@ def load_config(path = None, **overrides):
     cfg = Config(**values, settings = settings, plugins = plugins)
     for spec in components(cfg):
         spec.check(cfg)
+    if warn_unused:
+        warn_unused_settings(settings, components(cfg), where)
     return cfg
+
+
+def warn_unused_settings(settings, specs, where = ''):
+    """Warn about the settings none of `specs` (model types, pair generators) reads that differ from their default:
+    probably meant for another model type or pairs."""
+    used = {k for spec in specs for k in spec.settings}
+    declared = declared_settings()
+    names = ', '.join(spec.name for spec in specs)
+    for k, v in settings.items():
+        if k not in used and v != declared.get(k):
+            warnings.warn(f'{where}{k} = {v!r} is ignored: no setting of {names}')
 
 
 def require_time_step(cfg):
@@ -222,7 +251,7 @@ def read_dataset_file(path):
     unknown = sorted(set(cfg) - set(kinds))
     if unknown:
         raise ValueError(f"{path}: unknown key(s) {', '.join(unknown)}. Known: {', '.join(kinds)}.")
-    cfg = {k: typed(k, v, kinds[k], f'{path}: ') for k, v in cfg.items()}
+    cfg = {k: check_range(k, typed(k, v, kinds[k], f'{path}: '), f'{path}: ') for k, v in cfg.items()}
     here = os.path.dirname(os.path.abspath(path))
     for k in ('data', 'out'):
         if cfg.get(k):

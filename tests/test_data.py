@@ -49,7 +49,7 @@ def test_check_pulses():
         check_pulses(-good)
     with pytest.raises(ValueError, match = 'no pulses'):
         check_pulses(good[:0])
-    with pytest.warns(UserWarning, match = 'normalised'):
+    with pytest.raises(ValueError, match = 'not look normalised'):
         check_pulses(500 * good)
     bad = good.copy()
     bad[0, 0] = np.nan
@@ -77,5 +77,5 @@ def test_load_detectors_real_pairs(real_pair_files, tmp_path):
 
 def test_check_pulses_checks_each_record_of_a_real_pair():
     x = np.stack([make_pulses(50), 500 * make_pulses(50, seed = 1)], axis = -1)
-    with pytest.warns(UserWarning, match = 'record 1'):
+    with pytest.raises(ValueError, match = 'record 1'):
         check_pulses(x)

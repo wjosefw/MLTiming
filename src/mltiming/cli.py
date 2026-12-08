@@ -5,7 +5,7 @@ import sys
 
 import numpy as np
 
-from .analysis import SUB_SAMPLE_CTR
+from .analysis import suspicious_ctr
 from .config import for_detectors, load_config
 from .data import check_pulses, file_time_step, load_detectors, same_time_step
 
@@ -156,10 +156,9 @@ def infer(args):
             plt.xlabel(r'$\Delta t$ - offset (ns)')
             print(f'Offset (peak of the TOF distribution): {offset * 1000:.2f} ps')
             print(f'CTR (FWHM): {fit.fwhm * 1000:.2f} +/- {fit.fwhm_err * 1000:.2f} ps')
-            if fit.fwhm < SUB_SAMPLE_CTR * time_step:
-                print(f'Warning: a CTR below {SUB_SAMPLE_CTR:g} of the sampling step ({time_step:g} ns) usually means '
-                      'times locked to the sampling grid (e.g. an undertrained model timing every event at its edge '
-                      'sample), not a real resolution: check the TOF histogram.')
+            why = suspicious_ctr(tof, fit.fwhm, time_step)
+            if why:
+                print(f'Warning: {why}. Check the TOF histogram.')
         except RuntimeError as e:          # no CTR: the timestamps are still saved, and their histogram
             print(f'No CTR: {e}')
             plt.hist(tof - np.median(tof[np.isfinite(tof)]), bins = NBINS)

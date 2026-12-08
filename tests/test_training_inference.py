@@ -40,7 +40,9 @@ def test_config_from_yaml(tmp_path):
     cfg = load_config(str(path))
     assert (cfg.learning_rate, cfg.epochs, cfg.setting('num_neurons')) == (1e-4, 20, 8)
     for bad, match in (('epochs: 2.5', 'epochs must be a whole number'), ('learning_rate: fast', 'learning_rate must be'),
-                       ('num_neurons: many', 'num_neurons must be'), ('model_type: RNN', 'model_type must be one of')):
+                       ('num_neurons: many', 'num_neurons must be'), ('model_type: RNN', 'model_type must be one of'),
+                       ('epochs: 0', 'epochs must be greater than 0'), ('time_step: -0.2', 'time_step must be greater'),
+                       ('threshold: 10', 'threshold must be between 0 and 1')):
         path.write_text(bad + '\n')
         with pytest.raises(ValueError, match = match):
             load_config(str(path))
@@ -150,8 +152,9 @@ def test_pulses_without_a_crossing(tmp_path, capsys):
     model, metadata, _ = train_model(train, make_pulses(100, seed = 2), Config(time_step = 0.2, epochs = 1), name = 'm',
                                      output_dir = str(tmp_path), figures_dir = str(tmp_path), device = torch.device('cpu'))
     assert '5 of 300 pulses never cross' in capsys.readouterr().out
+    decays = np.exp(-0.01 * np.arange(train.shape[1]))[None].repeat(200, 0).astype(np.float32)   # no rising edge
     with pytest.raises(ValueError, match = 'only 100 of 300 pulses cross'):
-        train_model(np.concatenate([make_pulses(100), np.zeros_like(train[:200])]), make_pulses(100, seed = 2),
+        train_model(np.concatenate([make_pulses(100), decays]), make_pulses(100, seed = 2),
                     Config(time_step = 0.2, epochs = 1), name = 'm', output_dir = str(tmp_path), figures_dir = str(tmp_path))
     with pytest.raises(ValueError, match = 'negative'):
         train_model(-make_pulses(100), make_pulses(100, seed = 2), Config(time_step = 0.2, epochs = 1))
@@ -222,3 +225,13 @@ def test_kan_inputs_must_match_the_moments():
         train_model(make_pulses(100), make_pulses(50, seed = 1),
                     Config(time_step = 0.2, epochs = 1, model_type = 'KAN', settings = {'kan_architecture': [4, 5, 1, 1]}))
 
+
+
+def test_a_setting_of_another_model_type_is_ignored_with_a_warning():
+    with pytest.warns(UserWarning, match = 'num_neurons = 64 is ignored'):
+        load_config(None, model_type = 'CNN', num_neurons = 64)
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        load_config(None, model_type = 'CNN', num_neurons = 16)          # its default: says nothing
+        load_config(None, model_type = 'MLP', num_neurons = 64)

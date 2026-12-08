@@ -36,8 +36,9 @@ import numpy as np
 from . import __version__
 from . import prepare as P
 from . import reference as R
-from .analysis import SUB_SAMPLE_CTR
-from .config import for_detectors, load_config, load_plugins
+from .analysis import SUB_SAMPLE_CTR, suspicious_ctr
+from .config import for_detectors, load_config, load_plugins, warn_unused_settings
+from .models import model_type
 from .pairs import pair_type
 
 FROM_THE_DATASET = ('time_step', 'threshold', 'model_type', 'pairs', 'plugins')   # not in `train`: the dataset's
@@ -80,10 +81,12 @@ def run_config(path):
         raise ValueError(f'{path}: {multi} pairs need every detector as [timed, copy] channels')
     configs = {}
     for m, p in itertools.product(models, pairs):
-        base = load_config(None, **train, time_step=cfg['time_step'], threshold=cfg['threshold'], model_type=m, pairs=p,
-                           plugins=plugins)
+        base = load_config(None, warn_unused=False, **train, time_step=cfg['time_step'], threshold=cfg['threshold'],
+                           model_type=m, pairs=p, plugins=plugins)
         for d, c in zip(dets, for_detectors(base, len(dets))):
             configs[m, p, d] = c
+    if configs:                          # a setting no listed model type or pairs reads
+        warn_unused_settings(base.settings, [model_type(m) for m in models] + [pair_type(p) for p in pairs], f'{path}: ')
     return cfg, events, models, pairs, configs
 
 
@@ -114,14 +117,14 @@ def table(results, time_step):
                   '| Method | Setting | Held-out half | All events |', '|---|---|---|---|']
         for r in rows['methods']:
             mark = ''
-            if np.isfinite(r['ctr_all']) and r['ctr_all'] < 1000 * SUB_SAMPLE_CTR * time_step:
+            if r.get('flag'):
                 mark, flagged = ' *', True
             lines.append(f"| {r['method']} | {r['setting']} | {fmt(r['ctr_held_out'], r['err_held_out'])} | "
                          f"{fmt(r['ctr_all'], r['err_all'])}{mark} |")
         lines.append('')
     if flagged:
-        lines += [f'\\* Below {SUB_SAMPLE_CTR:g} of the sampling step: usually times locked to the sampling grid (e.g. '
-                  'an undertrained model), not a real resolution.', '']
+        lines += ['\\* Not a timing resolution: the TOF sits on the sampling grid, or the CTR is below '
+                  f'{SUB_SAMPLE_CTR:g} of the sampling step (usually an undertrained model; results.json says which).', '']
     return '\n'.join(lines)
 
 
@@ -185,6 +188,13 @@ def run(path, device=None):
     x = np.load(os.path.join(out, 'test.npz'))['data']
     chs = info['test']['channels']
     timed = {d: chs.index(c) for d, c in ref['timed_channels'].items()}
+    times, settings = {}, {}                                  # each detector's model timed once
+    for (m, p, d), ckpt in checkpoints.items():
+        model = load_checkpoint(ckpt, device)
+        times[m, p, d] = predict(model, x[:, :, timed[d]], device=device, time_step=info['time_step'])
+        meta = model[1]
+        settings[m, p, d] = (f"{meta['epochs']} epochs, window {meta['before_samples']} + {meta['after_samples']} "
+                             f"samples, delays to {meta['max_delay_ns']:.3g} ns")
     results = {}
     for a, b in itertools.combinations(timed, 2):
         pair = f'{a} - {b}'
@@ -197,18 +207,13 @@ def run(path, device=None):
                 rows.append(dict(method=meth, setting=setting, **{k: r[k] for k in
                                                                   ('ctr_held_out', 'err_held_out', 'ctr_all', 'err_all')}))
         for m, p in itertools.product(models, pairs):
-            t = {}
-            for d in (a, b):
-                model = load_checkpoint(checkpoints[m, p, d], device)
-                t[d] = predict(model, x[:, :, timed[d]], device=device, time_step=info['time_step'])
-                meta = model[1]
-            tof = t[a] - t[b]
+            ta, tb = times[m, p, a], times[m, p, b]
+            tof = ta - tb
             held, err_held = R.ctr(tof[1::2])
             full, err_full = R.ctr(tof)
-            rows.append(dict(method=f'{m}, {p} pairs',
-                             setting=f"{meta['epochs']} epochs, window {meta['before_samples']} + "
-                                     f"{meta['after_samples']} samples, delays to {meta['max_delay_ns']:.3g} ns",
-                             ctr_held_out=held, err_held_out=err_held, ctr_all=full, err_all=err_full))
+            rows.append(dict(method=f'{m}, {p} pairs', setting='; '.join(f'{d}: {settings[m, p, d]}' for d in (a, b)),
+                             ctr_held_out=held, err_held_out=err_held, ctr_all=full, err_all=err_full,
+                             flag=suspicious_ctr(tof, full / 1000, info['time_step']) if np.isfinite(full) else None))
         results[pair] = dict(coincidences=len(x), methods=rows)
     write_json(results, os.path.join(out, 'results.json'))
     md = table(results, info['time_step'])

@@ -228,6 +228,8 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
         val = apply_normalization(moments(val, order = order), params, method = method)
     metadata = build_metadata(cfg, before, after, max_delay, window, params, detectors)
     metadata.update(extra)
+    # plugin files relative to the checkpoint: they move together (inference.load_checkpoint)
+    metadata['plugins'] = [os.path.relpath(p, os.path.abspath(output_dir)) if p.endswith('.py') else p for p in cfg.plugins]
 
     train_loader = make_loader(train, y_train, batch_size = cfg.batch_size, shuffle = True)
     val_loader = make_loader(val, y_val, batch_size = len(val), shuffle = False)

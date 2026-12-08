@@ -31,7 +31,8 @@ def load_checkpoint(path, device = 'cpu'):
     with open(metadata_path) as f:
         metadata = json.load(f)
     if metadata['model_type'] not in MODELS and metadata.get('plugins'):
-        load_plugins(metadata['plugins'])         # a model type registered by a plugin: import it as training did
+        # a model type registered by a plugin: import it as training did (.py paths are relative to the checkpoint)
+        load_plugins(metadata['plugins'], os.path.dirname(os.path.abspath(metadata_path)))
     model = build_model(metadata)
     model.load_state_dict(torch.load(weights, map_location = device, weights_only = True))
     model.to(device).eval()

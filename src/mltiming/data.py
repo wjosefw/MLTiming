@@ -12,7 +12,6 @@ A .npz file may also record its sampling step (ns) as a scalar `time_step` besid
 time step in the config, and inference checks it against the checkpoint.
 """
 import os
-import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -123,11 +122,15 @@ def load_detectors(paths, channels = None, pairs = 'virtual'):
     return detectors
 
 
+NORMALISED = (0.8, 1.25)   # the median maximum of max-normalised pulses (noise, the parabola vertex) lies in here
+
+
 def check_pulses(pulses, name = 'pulses', n_check = 2000):
     """
     Check that pulses look as MLTiming expects: some pulses, finite, positive and normalised to their
     maximum (the crop threshold is a fraction of it). Raises ValueError if there are none, on non-finite
-    values, or if the pulses look negative (flip their sign first); warns if they look not normalised.
+    values, if the pulses look negative (flip their sign first), or not normalised (median maximum outside
+    NORMALISED).
     """
     if np.ndim(pulses) == 3:                     # real pairs: each record on its own
         for k in range(np.shape(pulses)[2]):
@@ -143,6 +146,7 @@ def check_pulses(pulses, name = 'pulses', n_check = 2000):
         raise ValueError(f"{name}: the pulses look negative (median minimum {low:.3g}, maximum {peak:.3g}). "
                          "MLTiming expects positive, baseline-subtracted pulses normalised to their maximum: "
                          "flip their sign (and subtract the baseline) first.")
-    elif not 0.8 < peak < 1.25:
-        warnings.warn(f"{name}: the pulses do not look normalised to their maximum (median maximum {peak:.3g}). "
-                      "Normalise them first, e.g. with mltiming.preprocessing.normalize_by_max.")
+    if not NORMALISED[0] < peak < NORMALISED[1]:
+        raise ValueError(f"{name}: the pulses do not look normalised to their maximum (median maximum {peak:.3g}): "
+                         "MLTiming times a fixed fraction of the maximum. Normalise them first, e.g. with "
+                         "mltiming.preprocessing.normalize_by_max (mltiming prepare does it).")

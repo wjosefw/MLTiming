@@ -84,7 +84,7 @@ def write_example(directory, n_train = 3000, n_val = 1000, n_test = 5000, n_even
     with open(paths['config'], 'w') as f:
         f.write('# training settings of the example (`mltiming config` lists them all)\nepochs: 40\n')
     paths['events'] = os.path.join(directory, 'events.npy')
-    np.save(paths['events'], make_events(n_events, sigma_ns, time_step = time_step, seed = 40, onset = 2))
+    np.save(paths['events'], make_events(n_events, sigma_ns, m = 500, time_step = time_step, seed = 40, onset = 2))   # 100 ns: the whole decay
     paths['dataset'] = os.path.join(directory, 'dataset.yaml')
     with open(paths['dataset'], 'w') as f:
         f.write(f'data: events.npy\nout: prepared\ntime_step: {time_step:g}\ndetectors: {{A: 0, B: 1}}\n'

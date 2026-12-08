@@ -109,6 +109,35 @@ def plot_gaussian(array, shift, nbins = 51, label = ' ', range = 0.8, limit = 1,
 RANGE_FWHM = 2.5   # coincidence_resolution fits the peak +- this many FWHM (+- 0.6 ns at the paper's 240 ps)
 MIN_INSIDE = 0.5   # a fit is the CTR only if this share of the events is within +- FWHM of its peak (Gaussian: 98 %)
 SUB_SAMPLE_CTR = 0.1   # a CTR below this fraction of the sampling step is flagged: times locked to the sampling grid
+GRID_SHARE = 0.9       # TOF on the sampling grid: this share of the events within GRID_WIDTH samples of one phase
+GRID_WIDTH = 0.05
+
+
+def on_sampling_grid(tof, time_step):
+    """True if the TOF values sit on the sampling grid (one phase of the time step, up to GRID_WIDTH samples, for
+    GRID_SHARE of the events): the models give every event the same time relative to its edge sample, e.g. undertrained,
+    so the CTR measures the sampling, not the timing. A real TOF spreads over every phase unless its jitter is far below
+    a sample (then the CTR is below SUB_SAMPLE_CTR of the step, flagged too)."""
+    tof = np.asarray(tof, np.float64)
+    tof = tof[np.isfinite(tof)]
+    if len(tof) == 0:
+        return False
+    phase = 2 * np.pi * (tof / time_step)
+    centre = np.angle(np.mean(np.exp(1j * phase)))
+    off = np.abs(np.angle(np.exp(1j * (phase - centre)))) / (2 * np.pi)          # samples from the mean phase
+    return bool(np.mean(off < GRID_WIDTH) >= GRID_SHARE)
+
+
+def suspicious_ctr(tof, fwhm, time_step):
+    """Why a CTR (ns) of tof is not a timing resolution, or None: TOF on the sampling grid, or a CTR below
+    SUB_SAMPLE_CTR of the time step."""
+    if on_sampling_grid(tof, time_step):
+        return ('the TOF values sit on the sampling grid (every event timed at the same point of its edge sample, e.g. '
+                'an undertrained model): the CTR measures the sampling, not the timing')
+    if fwhm < SUB_SAMPLE_CTR * time_step:
+        return (f'a CTR below {SUB_SAMPLE_CTR:g} of the sampling step ({time_step:g} ns) usually means times locked to '
+                'the sampling grid, not a real resolution')
+    return None
 
 
 def coincidence_resolution(tof, nbins = 51, range = None):

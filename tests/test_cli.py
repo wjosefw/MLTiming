@@ -196,7 +196,7 @@ def test_a_plugin_model_type_from_the_config(coincidence_files, tmp_path):
         run_train({s: [coincidence_files[s]] for s in ('train', 'val')}, out,
                   cfg = config(tmp_path, 'model_type: LINEAR\nbias: false\nplugins: [linear.py]\n'))
         meta = json.load(open(out / 'LINEAR_virtual_ch0.json'))
-        assert meta['bias'] is False and meta['plugins'] == [str(tmp_path / 'linear.py')]
+        assert meta['bias'] is False and meta['plugins'] == ['../linear.py']           # relative to the checkpoint
         MODELS.pop('LINEAR')
         C._LOADED.clear()                                   # as in a new session: infer loads the plugin itself
         main(['infer', '--time-step', '0.2', '--checkpoint', str(out / 'LINEAR_virtual_ch0'), str(out / 'LINEAR_virtual_ch1'),

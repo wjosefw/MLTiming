@@ -337,10 +337,12 @@ def next_steps(cfg, info):
     out, yml = os.path.relpath(cfg['out']), os.path.relpath(cfg['yaml'])
     dets = list(info['detectors'])
     real = isinstance(next(iter(info['detectors'].values())), list)
-    lines = [f'mltiming run {yml}     # all of it: LED / CFD reference, training (models, pairs, train), CTR table',
-             '# or step by step:']
+    lines = []
     if 'test' in info:
-        lines.append(f'mltiming reference {yml}     # the LED / CFD CTRs to beat')
+        lines += [f'mltiming run {yml}     # all of it: LED / CFD reference, training (models, pairs, train), CTR table',
+                  '# or step by step:', f'mltiming reference {yml}     # the LED / CFD CTRs to beat']
+    else:
+        lines.append('# one detector: training singles only (mltiming run and reference need two detectors)')
     for d in dets:
         lines.append(f'mltiming train --data {out}/{d}_train.npz --val-data {out}/{d}_val.npz --name CNN_virtual_{d}'
                      + (' --channels 0' if real else ''))
