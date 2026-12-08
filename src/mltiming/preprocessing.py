@@ -180,26 +180,42 @@ DELAY_LEVEL = 0.05        # max delay: the most-delayed copy still shows the edg
                           # (the timing level), or up to the noise point if that is higher
 
 
-def baseline_noise(pulses, time_step, threshold = 0.1):
+def baseline_end(pulses, time_step, threshold = 0.1, baseline_samples = None):
     """
-    Baseline noise of max-normalised pulses (N, M): the median over pulses of the standard deviation
-    of the pre-trigger, as a fraction of the maximum. The pre-trigger is the first 40 ns, ending at
-    least 8 ns before the median threshold crossing so that no rising edge enters it.
+    How many samples at the start of each record (N, M) are baseline: `baseline_samples` if given (the
+    config's, for records with a short pre-trigger), else the first 40 ns, ending at least 8 ns before
+    the median threshold crossing so that no rising edge enters it (at least 10 samples).
     """
-    x = np.asarray(pulses, dtype = np.float64)
-    cross = threshold_crossing(x, threshold)
-    end = min(int(round(40 / time_step)), int(np.nanmedian(cross)) - int(round(8 / time_step)))
+    cross = float(np.nanmedian(threshold_crossing(np.atleast_2d(pulses), threshold)))
+    if baseline_samples is not None:
+        if not 2 <= baseline_samples < cross:
+            raise ValueError(f'baseline_samples = {baseline_samples}: the baseline needs at least 2 samples, all '
+                             f'before the rising edge (the median pulse crosses {100 * threshold:g} % at sample '
+                             f'{cross:.1f}).')
+        return int(baseline_samples)
+    end = min(int(round(40 / time_step)), int(cross) - int(round(8 / time_step)))
     if end < 10:
         raise ValueError(f'Only {max(end, 0)} pre-trigger samples before the rising edges (need >= 10, ending 8 ns '
-                         'before the edge): record more baseline, or set before_ns, after_ns and max_delay_ns.')
+                         'before the edge): set baseline_samples to the samples of baseline at the start of each '
+                         'record, or record more baseline.')
+    return end
+
+
+def baseline_noise(pulses, time_step, threshold = 0.1, baseline_samples = None):
+    """
+    Baseline noise of max-normalised pulses (N, M): the median over pulses of the standard deviation
+    of the baseline (baseline_end), as a fraction of the maximum.
+    """
+    x = np.asarray(pulses, dtype = np.float64)
+    end = baseline_end(x, time_step, threshold, baseline_samples)
     return float(np.median(x[:, :end].std(axis = 1)))
 
 
-def window_from_singles(pulses, time_step, threshold = 0.1, n_max = 20000):
+def window_from_singles(pulses, time_step, threshold = 0.1, n_max = 20000, baseline_samples = None):
     """
     Crop and virtual-pair delays for one detector, from its max-normalised training pulses (N, M):
 
-    - the pulse leaves the noise at NOISE_SIGMAS baseline sd (baseline_noise);
+    - the pulse leaves the noise at NOISE_SIGMAS baseline sd (baseline_noise, on baseline_samples if given);
     - before: the median pulse keeps BASELINE_SAMPLES baseline samples before that point;
     - after: the median undelayed crop ends nearest CROP_END_LEVEL of the maximum;
     - max delay: the median time from the DELAY_LEVEL crossing (or the noise point, if higher) to the
@@ -215,7 +231,7 @@ def window_from_singles(pulses, time_step, threshold = 0.1, n_max = 20000):
     x = np.asarray(pulses[:n_max], dtype = np.float64)
     cross = threshold_crossing(x, threshold)
     x, cross = x[np.isfinite(cross)], cross[np.isfinite(cross)]
-    sd = baseline_noise(x, time_step, threshold)
+    sd = baseline_noise(x, time_step, threshold, baseline_samples)
     noise_level = NOISE_SIGMAS * sd
     if noise_level >= threshold:
         raise ValueError(f'The baseline noise ({100 * sd:.2f} % of the maximum) is too high for a crop aligned at '

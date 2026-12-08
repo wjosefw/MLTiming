@@ -26,6 +26,8 @@ class Config:
     before_ns: float = None           # kept before the crossing
     after_ns: float = None            # kept after it
     max_delay_ns: float = None        # max random delay of each pair member
+    baseline_samples: int = None      # baseline samples at the start of each record (None: the first 40 ns, ending
+                                      # 8 ns before the edge); for records with a short pre-trigger
     model_type: str = 'CNN'           # mltiming.models: CNN, MLPWAVE, MLP, KAN, or a registered one
     seed: int = 42
     batch_size: int = 32
@@ -59,7 +61,7 @@ class Config:
 
 
 FIELDS = {f.name: f.type for f in fields(Config) if f.name not in ('settings', 'plugins')}
-POSITIVE = ('time_step', 'epochs', 'batch_size', 'learning_rate', 'before_ns', 'after_ns', 'max_delay_ns', 'gate_fwhm',
+POSITIVE = ('time_step', 'epochs', 'batch_size', 'learning_rate', 'before_ns', 'after_ns', 'max_delay_ns', 'baseline_samples', 'gate_fwhm',
             'n_events', 'n_train', 'n_val')
 FRACTION = ('threshold',)                # strictly between 0 and 1 (of the pulse maximum)
 
@@ -235,7 +237,7 @@ def for_detectors(cfg, n):
 # ----------------------------------------------------------------------------------------------------------------------
 DATASET_KEYS = {'data': str, 'out': str, 'time_step': float, 'detectors': dict,
                 'gate': dict, 'gate_fwhm': float, 'photopeak_search': dict, 'n_events': int, 'n_train': int,
-                'n_val': int, 'threshold': float}
+                'n_val': int, 'threshold': float, 'baseline_samples': int}
 RUN_KEYS = {'models': (list, str), 'pairs': (list, str), 'train': dict, 'plugins': list}
 
 

@@ -138,7 +138,7 @@ The crop and the pair delays set how much of the rising edge the network sees, a
 - **End of the crop:** a typical pulse, undelayed, is cut where its edge reaches about 30 % of the maximum.
 - **Delays:** as long as possible while even the most-delayed copy still shows the edge up to 5 % of the maximum (the timing level); a copy showing only baseline cannot be timed. Measured on the edge in ns, so it follows the pulse at any sampling step.
 
-The crop stays aligned on the 10 % crossing (`threshold`). Training prints the measured window. On the paper's LaBr<sub>3</sub> + PMT data at 0.2 ns it is 8 samples before and 5 after the crossing with delays up to 1 ns, the published setting; a slower, noisier detector gets a different window (6 before, 8 after, 1.6 ns on one we tested). Set `before_ns`, `after_ns` and `max_delay_ns` in the config to fix them instead.
+The crop stays aligned on the 10 % crossing (`threshold`). Training prints the measured window. On the paper's LaBr<sub>3</sub> + PMT data at 0.2 ns it is 8 samples before and 5 after the crossing with delays up to 1 ns, the published setting; a slower, noisier detector gets a different window (6 before, 8 after, 1.6 ns on one we tested). Set `before_ns`, `after_ns` and `max_delay_ns` in the config to fix them instead. The baseline noise is measured on the first 40 ns of each record, ending 8 ns before the edge; for records with a shorter pre-trigger, set `baseline_samples` (the samples of baseline at the start of each record) in the config or the dataset file.
 
 ### Python
 

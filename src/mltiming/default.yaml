@@ -18,6 +18,9 @@ threshold: 0.1            # crop reference: crossing of this fraction of the max
 before_ns: null           # kept before the crossing (8 samples on the paper's LaBr3 data at 0.2 ns)
 after_ns: null            # kept after it (5 samples there)
 max_delay_ns: null        # max random delay of each pair member (1.0 ns there)
+baseline_samples: null    # samples of baseline at the start of each record, where the noise is measured. Left empty:
+                          # the first 40 ns, ending 8 ns before the edge (needs >= 10 samples). Set it for records
+                          # with a short pre-trigger.
 
 # Model: CNN, MLPWAVE (MLP on the crop), MLP (on moments) or KAN (on moments)
 model_type: CNN

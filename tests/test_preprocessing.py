@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from mltiming.preprocessing import (apply_normalization, baseline_noise, copy_delay, crop_pulses, moments,
+from mltiming.preprocessing import (apply_normalization, baseline_end, baseline_noise, copy_delay, crop_pulses, moments,
                                     normalize, normalize_by_max, real_pairs, threshold_crossing, virtual_pairs,
                                     window_from_singles)
 
@@ -155,3 +155,18 @@ def test_window_warns_when_the_delays_hit_their_floor():
         window = window_from_singles(fast, 0.2)
     assert window['max_delay_ns'] == pytest.approx(0.2)
 
+
+
+def test_short_pre_trigger_needs_baseline_samples():
+    """Edges ~6 ns into the record: too little baseline for the automatic rule, which says to set baseline_samples;
+    with it, the noise is measured on those samples and the window rules work."""
+    short = make_pulses(2000, start = np.random.default_rng(1).uniform(5, 6, 2000))
+    with pytest.raises(ValueError, match = 'set baseline_samples'):
+        window_from_singles(short, 0.2)
+    assert baseline_end(short, 0.2, baseline_samples = 20) == 20
+    long_sd = baseline_noise(make_pulses(2000), 0.2)                       # the same noise, 20-30 ns of baseline
+    assert baseline_noise(short, 0.2, baseline_samples = 20) == pytest.approx(long_sd, rel = 0.1)
+    w = window_from_singles(short, 0.2, baseline_samples = 20)
+    assert w['before'] > 0 and w['after'] > 0
+    with pytest.raises(ValueError, match = 'before the rising edge'):
+        baseline_end(short, 0.2, baseline_samples = 40)                    # reaches into the edge

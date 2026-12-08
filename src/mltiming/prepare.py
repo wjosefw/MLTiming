@@ -33,6 +33,8 @@ YAML keys (only `data`, `out` and `time_step` are required):
   photopeak_search    {name: [lo, hi]}: where to look for the photopeak (default: the highest-energy clear peak)
   n_events, n_train, n_val   (default: all, 15000, 5000)
   threshold           0.1 (also the crop threshold of the models trained by `mltiming run`)
+  baseline_samples    samples of baseline at the start of each record (default: found from the pulses; set it for a
+                      short pre-trigger); also used by the models trained by `mltiming run`
 plus, for `mltiming run`, what to train: models, pairs, train (see mltiming.pipeline).
 """
 import itertools
@@ -180,16 +182,17 @@ def load_dataset(path):
 BASELINE_TOLERANCE = 0.05   # records must start within this fraction of the pulse maximum of zero
 
 
-def check_input(x, chans, n=2000):
+def check_input(x, chans, n=2000, baseline_samples=None):
     """ValueError unless the channels `chans` of events x hold positive, baseline-subtracted pulses (median over the
-    first n events: the maximum above minus the minimum, and the first 10 samples within BASELINE_TOLERANCE of the
-    maximum around zero)."""
+    first n events: the maximum above minus the minimum, and the first 10 samples, or baseline_samples, within
+    BASELINE_TOLERANCE of the maximum around zero)."""
     first = np.asarray(x[:n], np.float64)
+    nb = min(10, baseline_samples or 10)
     for c in chans:
         p = first[:, :, c]
-        peak, low, lead = np.median(p.max(1)), np.median(p.min(1)), np.median(p[:, :10])
+        peak, low, lead = np.median(p.max(1)), np.median(p.min(1)), np.median(p[:, :nb])
         if abs(lead) > BASELINE_TOLERANCE * max(abs(peak), abs(low)):
-            raise ValueError(f'channel {c}: the records do not start near zero (median of the first 10 samples '
+            raise ValueError(f'channel {c}: the records do not start near zero (median of the first {nb} samples '
                              f'{lead:.4g}, pulse maximum {peak:.4g}): MLTiming expects baseline-subtracted pulses. '
                              'Subtract each record\'s baseline first.')
         if -low > peak:
@@ -214,7 +217,7 @@ def prepare(cfg, x, figure=True):
         x = x[:cfg['n_events']]
     n = len(x)
     dets = cfg['detectors']
-    check_input(x, sorted({c for ch in dets.values() for c in channels(ch)}))
+    check_input(x, sorted({c for ch in dets.values() for c in channels(ch)}), baseline_samples=cfg.get('baseline_samples'))
 
     # Energies of the timed channels, in blocks
     tch = [timed(ch) for ch in dets.values()]

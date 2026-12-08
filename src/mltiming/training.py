@@ -253,7 +253,7 @@ def crop_window(timed, cfg, name = 'model'):
     spec = components(cfg)[0]
     window = None
     if None in (cfg.before_ns, cfg.after_ns, cfg.max_delay_ns):
-        window = window_from_singles(timed, cfg.time_step, cfg.threshold)
+        window = window_from_singles(timed, cfg.time_step, cfg.threshold, baseline_samples = cfg.baseline_samples)
     before = window['before'] if cfg.before_ns is None else cfg.before
     after = window['after'] if cfg.after_ns is None else cfg.after
     max_delay = window['max_delay_ns'] if cfg.max_delay_ns is None else cfg.max_delay_ns

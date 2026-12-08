@@ -41,7 +41,7 @@ from .config import for_detectors, load_config, load_plugins, warn_unused_settin
 from .models import model_type
 from .pairs import pair_type
 
-FROM_THE_DATASET = ('time_step', 'threshold', 'model_type', 'pairs', 'plugins')   # not in `train`: the dataset's
+FROM_THE_DATASET = ('time_step', 'threshold', 'baseline_samples', 'model_type', 'pairs', 'plugins')   # not in `train`: the dataset's
 
 
 def as_list(v, default):
@@ -71,7 +71,7 @@ def run_config(path):
     pairs = as_list(cfg.pop('pairs', None), ['virtual'])
     train = dict(cfg.pop('train', None) or {})
     if set(train) & set(FROM_THE_DATASET):
-        raise ValueError(f'{path}: {sorted(set(train) & set(FROM_THE_DATASET))} in `train`: the time step, threshold '
+        raise ValueError(f'{path}: {sorted(set(train) & set(FROM_THE_DATASET))} in `train`: the time step, threshold, baseline '
                          'and plugins are the dataset file\'s, the model types and pairs its `models` and `pairs` lists')
     dets = cfg['detectors']
     if len(dets) < 2:
@@ -82,6 +82,7 @@ def run_config(path):
     configs = {}
     for m, p in itertools.product(models, pairs):
         base = load_config(None, warn_unused=False, **train, time_step=cfg['time_step'], threshold=cfg['threshold'],
+                           baseline_samples=cfg.get('baseline_samples'),
                            model_type=m, pairs=p, plugins=plugins)
         for d, c in zip(dets, for_detectors(base, len(dets))):
             configs[m, p, d] = c
