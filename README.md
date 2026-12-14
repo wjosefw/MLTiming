@@ -48,8 +48,8 @@ One NumPy array of your digitised waveforms, `(N, M, C)`: N events, M samples, C
 data: run.npy                 # the array: .npy, or .npz with the array under the key 'data'
 out: prepared                 # where everything goes
 time_step: 0.2                # sampling step, ns
-pairs: virtual                # virtual: every channel is a detector; real: channels in twos, timed then copy
-detectors: {A: 0, B: 1}       # optional, to name or choose channels (default: as `pairs` reads them)
+detectors: {A: 0, B: 1}       # the channel of each detector; with recorded copies {A: [0, 1], B: [2, 3]}
+pairs: virtual                # virtual (each pulse its own copy) or real (each pulse with its recorded copy)
 n_train: 15000                # training singles per detector (default 15000)
 n_val: 5000                   # validation singles per detector (default 5000)
 epochs: 500                   # any training setting
@@ -62,7 +62,7 @@ mltiming infer experiment.yaml
 ```
 
 1. **`prepare`**: each pulse's energy (the area of the whole record) and a gate on the 511 keV photopeak per detector (fitted, ±FWHM/2; `energy.png` shows the spectra and gates). Then the splits, all from coincidences (both detectors in their gates), in time order: each detector's first `n_train` coincidences are its training singles, the next `n_val` its validation singles, and every coincidence after them is the test set. A small run needs smaller `n_train` and `n_val`: the command says so if too few coincidences are left to test on.
-2. **`train`**: one model per detector, on that detector's singles only, saved as `out/models/<model_type>_<pairs>_<detector>` with its loss curves and validation plots in `out/models/figures/`. Changing `model_type` or `pairs` and training again keeps the other models.
+2. **`train`**: one model per detector, on that detector's singles only, saved as `out/models/<model_type>_<pairs>_<detector>` with its loss curves and validation plots in `out/models/figures/`. Changing `model_type` or `pairs` and training again keeps the other models. With `ctr_every: 25` (two detectors or more), `train` also times the held-out test coincidences every 25 epochs and draws the CTR against epoch, `figures/<model_type>_<pairs>_ctr_epochs.png`, to see where training stops improving (the knee).
 3. **`infer`**: the CTR of LED, CFD and the network on each detector pair's test coincidences, in `out/results.md`. The LED level and the CFD (fraction, delay) are chosen on the even-numbered coincidences and every CTR is reported on the odd ones (held out: choosing the best of many settings on the events it is reported on flatters it), and on all of them. More than two detectors: every pair is timed on its own coincidences.
 
 To time new data with the trained models: `mltiming infer experiment.yaml --data new.npy` (an array laid out as `data`, no energy gate) prints the CTR of every pair, and `--output times.npz` saves every detector's timestamps (ns from the first sample, up to a constant of each model: only differences between detectors are meaningful).

@@ -59,13 +59,14 @@ def plot_loss(train_loss, val_loss, path):
 
 
 def train_loop(model, optimizer, train_loader, val_loader, epochs, device = None,
-               loss_plot = None, log_every = 10, redraw = None):
+               loss_plot = None, log_every = 10, redraw = None, on_epoch = None):
     """
     Pairwise training of any model of models.build_model. Each batch holds pairs (B, F, 2) and
     labels (B, 1): the model times each member, the loss compares the difference with the label.
 
     loss_plot: optional path the loss curves are saved to every log_every epochs. redraw: optional function returning a new training
-    loader, called before every epoch after the first (pairs drawn again every epoch).
+    loader, called before every epoch after the first (pairs drawn again every epoch). on_epoch: optional function
+    called with the epoch number (from 1) at the end of every epoch, the model in eval mode.
 
     Returns a dict of numpy arrays: train_loss (epochs,), val_loss (epochs,), val_predictions
     (epochs, N_val, 2).
@@ -103,6 +104,8 @@ def train_loop(model, optimizer, train_loader, val_loader, epochs, device = None
                 val_predictions[epoch, start_idx:start_idx + len(v0), 1] = v1.squeeze(-1)
                 start_idx += len(v0)
             val_loss[epoch] = running / max(1, len(val_loader))
+        if on_epoch is not None:
+            on_epoch(epoch + 1)
 
         if epoch % log_every == 0 or epoch == epochs - 1:
             print(f'Epoch {epoch + 1}/{epochs}: loss train {train_loss[epoch]:.6f}, val {val_loss[epoch]:.6f}', flush = True)
@@ -151,7 +154,7 @@ def build_metadata(cfg, before, after, max_delay, window = None, params = None, 
 
 
 def train_model(train_pulses, val_pulses, config = None, name = 'model', output_dir = 'models', figures_dir = None,
-                detectors = None, device = None, log_every = 10):
+                detectors = None, device = None, log_every = 10, test_pulses = None):
     """
     Train one MLTiming model on singles and save it.
 
@@ -160,6 +163,9 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     [timed, copy] records (pairs.Pairs.records): virtual pairs (config.pairs = 'virtual') pair each pulse with
     itself (a recorded copy is ignored); real pairs ('real') with its recorded copy, so they need (N, M, 2). config: a Config (time_step required; load_config checks it). detectors: labels of the
     detectors the pulses come from, stored in the metadata. log_every: epochs between progress lines.
+    test_pulses: with config.ctr_every, {label: max-normalised pulses (N, M)} of this detector timed every ctr_every
+    epochs and at the last (training is unchanged by it); saved to output_dir/name_test_times.npz (`epochs`, and one
+    (epochs, N) array per label), the CTR curve's input (experiment.ctr_curves).
     Pulses that never cross the threshold are left out (with a message); fewer than half crossing is an error.
     The crop and the delays come from the config, or, where it leaves them unset (the default), from
     preprocessing.window_from_singles on the timed channel of train_pulses (for a shared model: on all its
@@ -177,6 +183,8 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     for c in (spec, pair_cls):
         c.check(cfg)
     figures_dir = os.path.join(output_dir, 'figures') if figures_dir is None else figures_dir
+    if cfg.ctr_every is not None and not test_pulses:
+        raise ValueError('ctr_every needs test pulses to time (train_model test_pulses)')
     train_pulses, val_pulses = check_training_pulses(train_pulses, val_pulses, cfg, name)
     set_seed(cfg.seed)
     before, after, max_delay, window = crop_window(train_pulses[:, :, 0], cfg, name)
@@ -207,11 +215,45 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
         pairs, labels = generator.draw(train_pulses, 'train')
         return make_loader(model_features(pairs, metadata), labels, batch_size = cfg.batch_size, shuffle = True)
     os.makedirs(figures_dir, exist_ok = True)
+    device = device or default_device()
+    scored, on_epoch = test_timer(model, metadata, test_pulses if cfg.ctr_every else None, cfg.ctr_every, cfg.epochs,
+                                  device)
     history = train_loop(model, optimizer, train_loader, val_loader, cfg.epochs, device = device,
                          loss_plot = os.path.join(figures_dir, f'{name}_loss.png'), log_every = log_every,
-                         redraw = redraw if generator.redraw else None)
+                         redraw = redraw if generator.redraw else None, on_epoch = on_epoch)
     save_trained(model, metadata, history, y_val, name, output_dir, figures_dir)
+    times_path = os.path.join(output_dir, f'{name}_test_times.npz')
+    if scored is None:
+        if os.path.exists(times_path):            # from an earlier training of this model: not these weights
+            os.remove(times_path)
+    else:
+        history['test_epochs'] = np.array(scored['epochs'])
+        history['test_times'] = {k: np.array(v, np.float32) for k, v in scored['times'].items()}
+        np.savez(times_path, epochs = history['test_epochs'], **history['test_times'])
+        print('Saved', times_path)
     return model, metadata, history
+
+
+def test_timer(model, metadata, test_pulses, every, epochs, device):
+    """(scored, on_epoch) for train_loop: on_epoch times test_pulses ({label: (N, M)}) every `every` epochs and at the
+    last, into scored = {'epochs': [...], 'times': {label: [(N,), ...]}}. (None, None) without test pulses. The crops
+    are made once; timing them uses no random numbers, so training is the same with or without it."""
+    if not test_pulses:
+        return None, None
+    from .inference import model_inputs, model_times
+    inputs = {}
+    for k, x in test_pulses.items():
+        check_pulses(x, f'test pulses {k}')
+        inputs[k] = model_inputs(x, metadata)
+    scored = {'epochs': [], 'times': {k: [] for k in inputs}}
+
+    def on_epoch(epoch):
+        if epoch % every and epoch != epochs:
+            return
+        scored['epochs'].append(epoch)
+        for k, x in inputs.items():
+            scored['times'][k].append(model_times(model, metadata, x, device))
+    return scored, on_epoch
 
 
 # ----------------------------------------------------------------------------------------------------------------------

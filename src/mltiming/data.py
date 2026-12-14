@@ -49,13 +49,15 @@ def detector_channels(nch, copies, channels = None, where = ''):
     The detectors of an array with `nch` channels: {name: channel}, or {name: [timed, copy]} when each pulse has a
     recorded copy (`copies`, real pairs). The one place that says what the channels are.
 
-    channels: None, every channel, read one per detector, or with copies in twos, timed then copy: (0, 1), (2, 3), ...
+    nch: None to check only the form (no data yet). channels: None, every channel, read one per detector, or with copies in twos, timed then copy: (0, 1), (2, 3), ...
     named after the (timed) channel, ch0, ch1, ... (ch0, ch2, ... with copies); a list of channels, read the same
     way; or {name: channel or [timed, copy]} (the experiment file's `detectors`), as given.
     ValueError on a channel the data do not have, a mix of one-channel and [timed, copy] detectors, and, with copies,
     a detector without one (an odd number of channels).
     """
     if isinstance(channels, dict):
+        if not channels:
+            raise ValueError(f'{where}detectors: no detectors')
         dets = {str(k): (list(v) if isinstance(v, (list, tuple)) else int(v)) for k, v in channels.items()}
     else:
         chans = list(range(nch)) if channels is None else [int(c) for c in channels]
@@ -73,7 +75,7 @@ def detector_channels(nch, copies, channels = None, where = ''):
             raise ValueError(f'{where}real pairs need each detector\'s recorded copy: detectors as '
                              '{name: [timed, copy]}')
         for c in (ch if isinstance(ch, list) else [ch]):
-            if not 0 <= c < nch:
+            if c < 0 or (nch is not None and c >= nch):
                 raise ValueError(f'{where}detector {name}: channel {c} does not exist (the data have {nch}, from 0)')
     return dets
 

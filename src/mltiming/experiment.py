@@ -8,6 +8,10 @@
 Models are saved in out/models/ as <model_type>_<pairs>_<detector>: changing model_type or pairs and training again
 keeps the others; infer times the ones the file names.
 
+With ctr_every in the file, train also times each detector's held-out test coincidences every ctr_every epochs and
+writes the CTR against epoch of every detector pair: out/models/<model_type>_<pairs>_ctr_epochs.json and
+figures/<model_type>_<pairs>_ctr_epochs.png (the knee). It needs two detectors or more (a test set).
+
 infer writes, in `out`: reference.json and reference.png (the LED and CFD settings, chosen on the even-numbered test
 coincidences), results.json and results.md: for each detector pair, the CTR of LED, CFD and the network on the
 held-out (odd-numbered) half of its test coincidences and on all of them.
@@ -22,11 +26,10 @@ from . import reference as R
 from .analysis import SUB_SAMPLE_CTR, suspicious_ctr
 from .config import for_detectors, load_experiment
 from .data import same_time_step
-from .pairs import pair_type
 
 
 def prepared(exp, cfg):
-    """info.json of the prepared data; ValueError if there is none, or its time step is not the file's."""
+    """info.json of the prepared data; ValueError if there is none, or its time step or detectors are not the file's."""
     path = os.path.join(exp['out'], 'info.json')
     if not os.path.isfile(path):
         raise ValueError(f"{exp['out']}: no prepared data: run `mltiming prepare {os.path.relpath(exp['yaml'])}` first")
@@ -35,10 +38,9 @@ def prepared(exp, cfg):
     if not same_time_step(info['time_step'], cfg.time_step):
         raise ValueError(f"the data in {exp['out']} were prepared at {info['time_step']:g} ns, the file says "
                          f'time_step {cfg.time_step:g}: run `mltiming prepare` again')
-    if (not info.get('detectors_given', True)
-            and pair_type(info.get('pairs', 'virtual')).recorded_copy != pair_type(cfg.pairs).recorded_copy):
-        raise ValueError(f"the data in {exp['out']} were prepared for {info['pairs']} pairs, which read the channels "
-                         f"as other detectors than {cfg.pairs} pairs: run `mltiming prepare` again")
+    if info['detectors'] != exp['detectors']:
+        raise ValueError(f"the data in {exp['out']} were prepared for the detectors {info['detectors']}, the file says "
+                         f"{exp['detectors']}: run `mltiming prepare` again")
     return info
 
 
@@ -53,14 +55,72 @@ def train(path, device=None):
     exp, cfg = load_experiment(path)
     info = prepared(exp, cfg)
     dets = info['detectors']
+    if cfg.ctr_every is not None and 'test' not in info:
+        raise ValueError(f"ctr_every: one detector ({', '.join(dets)}), no coincidences to time: leave ctr_every out")
     paths = []
     for d, c in zip(dets, for_detectors(cfg, len(dets))):
         x, xv = (np.load(os.path.join(exp['out'], f'{d}_{s}.npz'))['data'] for s in ('train', 'val'))
         ckpt = checkpoint(exp, cfg, d)
         train_model(x, xv, c, name=os.path.basename(ckpt), output_dir=os.path.dirname(ckpt), detectors=[d],
-                    device=device)
+                    device=device, test_pulses=held_out(exp, info, d) if cfg.ctr_every else None)
         paths.append(ckpt)
+    if cfg.ctr_every is not None:
+        ctr_curves(exp, cfg, info)
     return paths
+
+
+def held_out(exp, info, detector):
+    """{pair: the detector's timed pulses in the held-out (odd-numbered) test coincidences of that pair}."""
+    out = {}
+    for pair, t in info['test'].items():
+        if detector in t['detectors']:
+            out[pair] = R.test_set(exp['out'], t)[1::2, :, t['detectors'].index(detector)]
+    return out
+
+
+def ctr_curves(exp, cfg, info):
+    """CTR against epoch of every detector pair, from the timestamps train saved (held-out half, as results.md).
+    Writes models/<model>_ctr_epochs.json and figures/<model>_ctr_epochs.png; returns {pair: {epochs, ctr, err}}."""
+    name = f'{cfg.model_type}_{cfg.pairs}'
+    times = {d: np.load(checkpoint(exp, cfg, d) + '_test_times.npz') for d in info['detectors']}
+    curves = {}
+    for pair, t in info['test'].items():
+        a, b = t['detectors']
+        epochs = np.intersect1d(times[a]['epochs'], times[b]['epochs'])
+        ia, ib = (np.searchsorted(times[d]['epochs'], epochs) for d in (a, b))
+        c = [R.ctr(times[a][pair][i] - times[b][pair][j]) for i, j in zip(ia, ib)]
+        curves[pair] = dict(epochs=epochs.tolist(), ctr=[v[0] for v in c], err=[v[1] for v in c])
+        ok = np.isfinite(curves[pair]['ctr'])
+        if ok.any():
+            k = int(np.nanargmin(curves[pair]['ctr']))
+            print(f"{pair}: CTR (held-out half) {curves[pair]['ctr'][-1]:.1f} ps at the last epoch, lowest "
+                  f"{curves[pair]['ctr'][k]:.1f} ps at epoch {epochs[k]}")
+    models = os.path.join(exp['out'], 'models')
+    with open(os.path.join(models, f'{name}_ctr_epochs.json'), 'w') as f:
+        json.dump(curves, f, indent=1, default=float)
+    ref_path = os.path.join(exp['out'], 'reference.json')
+    ref = json.load(open(ref_path))['pairs'] if os.path.isfile(ref_path) else {}
+    plot_ctr_curves(curves, ref, f'{cfg.model_type}, {cfg.pairs} pairs',
+                    os.path.join(models, 'figures', f'{name}_ctr_epochs.png'))
+    print(f"Saved {os.path.join(models, name + '_ctr_epochs.json')} and figures/{name}_ctr_epochs.png")
+    return curves
+
+
+def plot_ctr_curves(curves, ref, label, path):
+    """CTR against epoch, one panel per pair, with the LED and CFD held-out CTRs if `ref` (reference.json) has them."""
+    from matplotlib.figure import Figure
+    fig = Figure(figsize=(7, 4 * len(curves)))
+    for ax, (pair, c) in zip(np.atleast_1d(fig.subplots(len(curves), 1, squeeze=False)[:, 0]), curves.items()):
+        ax.errorbar(c['epochs'], c['ctr'], c['err'], fmt='.-', ms=3, lw=1, label=label)
+        for m, color in (('LED', 'gray'), ('CFD', 'black')):
+            if pair in ref and np.isfinite(ref[pair][m]['ctr_held_out']):
+                ax.axhline(ref[pair][m]['ctr_held_out'], color=color, ls='--', lw=1, label=f'{m} (held-out half)')
+        ax.set(xlabel='Epoch', ylabel='CTR (ps), held-out half', title=pair)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=8)
+    fig.tight_layout()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fig.savefig(path, dpi=110)
 
 
 def load_models(exp, cfg, dets, device):

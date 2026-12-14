@@ -9,7 +9,8 @@ from mltiming.cli import main
 from test_prepare import spectrum, write_yaml
 from test_reference import SIGMA, TS, pulses
 
-BASE = dict(data='run.npy', out='out', time_step=0.2, pairs='virtual', n_train=600, n_val=150, epochs=2)
+BASE = dict(data='run.npy', out='out', time_step=0.2, pairs='virtual', detectors={'ch0': 0, 'ch1': 1}, n_train=600,
+            n_val=150, epochs=2)
 
 
 def events(tmp_path, n=4000, k=2, seed=0):
@@ -82,8 +83,12 @@ def test_commands_in_order(tmp_path):
         main(['infer', path])
     with pytest.raises(SystemExit, match='prepared at 0.2 ns'):
         main(['train', write_yaml(tmp_path, **{**BASE, 'time_step': 0.4})])
-    with pytest.raises(SystemExit, match='prepared for virtual pairs'):      # the channels would be other detectors
+    with pytest.raises(SystemExit, match='real pairs need each detector'):
         main(['train', write_yaml(tmp_path, **{**BASE, 'pairs': 'real', 'copy_delay_ns': 1.0})])
+    with pytest.raises(SystemExit, match='prepared for the detectors'):
+        main(['train', write_yaml(tmp_path, **{**BASE, 'detectors': {'B': 1, 'A': 0}})])
+    with pytest.raises(SystemExit, match='`detectors` is required'):
+        main(['prepare', write_yaml(tmp_path, **{**BASE, 'detectors': None})])
     with pytest.raises(SystemExit, match='`pairs` is required: virtual'):
         main(['prepare', write_yaml(tmp_path, **{**BASE, 'pairs': None})])
     with pytest.raises(SystemExit, match='--output goes with --data'):
@@ -93,7 +98,7 @@ def test_commands_in_order(tmp_path):
 def test_every_detector_pair(tmp_path):
     """Three detectors: one model each, every pair timed on its own test coincidences."""
     events(tmp_path, k=3, seed=1)
-    path = write_yaml(tmp_path, **{**BASE, 'n_train': 400, 'n_val': 100})
+    path = write_yaml(tmp_path, **{**BASE, 'n_train': 400, 'n_val': 100, 'detectors': {'ch0': 0, 'ch1': 1, 'ch2': 2}})
     run(['prepare', path], ['train', path], ['infer', path])
     res = json.load(open(tmp_path / 'out' / 'results.json'))
     info = json.load(open(tmp_path / 'out' / 'info.json'))
@@ -128,6 +133,38 @@ def test_real_pairs(tmp_path):
     res = json.load(open(tmp_path / 'out' / 'results.json'))['A - B']
     assert res['methods'][2]['method'] == 'CNN, real pairs'
     assert res['methods'][0]['ctr_held_out'] == pytest.approx(333, rel=0.15)       # the timed channels
+    run(['train', write_yaml(tmp_path, **{**base, 'pairs': 'virtual'})], ['infer', write_yaml(tmp_path, **{**base, 'pairs': 'virtual'})])
+    assert (tmp_path / 'out' / 'models' / 'CNN_virtual_A.pt').exists()          # the same prepared data, no prepare
+
+
+def test_ctr_every_epoch(tmp_path):
+    """ctr_every: the held-out test coincidences timed during training, the CTR curve written; training unchanged, the
+    last epoch's CTR the one infer reports; one detector refused before training."""
+    events(tmp_path)
+    path = write_yaml(tmp_path, **{**BASE, 'epochs': 5})
+    run(['prepare', path], ['train', path])
+    models = tmp_path / 'out' / 'models'
+    plain = (models / 'CNN_virtual_ch0.pt').read_bytes()
+    path = write_yaml(tmp_path, **{**BASE, 'epochs': 5, 'ctr_every': 2})
+    run(['train', path], ['infer', path])
+    assert (models / 'CNN_virtual_ch0.pt').read_bytes() == plain                  # same training
+    t = np.load(models / 'CNN_virtual_ch0_test_times.npz')
+    n = json.load(open(tmp_path / 'out' / 'info.json'))['test']['ch0 - ch1']['n']
+    assert t['epochs'].tolist() == [2, 4, 5] and t['ch0 - ch1'].shape == (3, n // 2)
+    curve = json.load(open(models / 'CNN_virtual_ctr_epochs.json'))['ch0 - ch1']
+    res = json.load(open(tmp_path / 'out' / 'results.json'))['ch0 - ch1']['methods'][2]
+    assert curve['epochs'] == [2, 4, 5] and curve['ctr'][-1] == pytest.approx(res['ctr_held_out'], abs=0.05)
+    assert (models / 'figures' / 'CNN_virtual_ctr_epochs.png').exists()
+    run(['train', write_yaml(tmp_path, **{**BASE, 'epochs': 5})])                 # trained again without: no stale times
+    assert not (models / 'CNN_virtual_ch0_test_times.npz').exists()
+
+    np.save(tmp_path / 'run.npy', np.load(tmp_path / 'run.npy')[:, :, :1])
+    path = write_yaml(tmp_path, **{**BASE, 'epochs': 5, 'ctr_every': 2, 'out': 'one', 'detectors': {'ch0': 0}})
+    main(['prepare', path])
+    with pytest.raises(SystemExit, match='ctr_every: one detector'):
+        main(['train', path])
+    with pytest.raises(SystemExit, match='ctr_every must be greater than 0'):
+        main(['train', write_yaml(tmp_path, **{**BASE, 'ctr_every': 0})])
 
 
 def test_a_plugin_model_type(tmp_path):

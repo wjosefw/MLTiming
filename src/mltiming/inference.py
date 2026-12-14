@@ -57,23 +57,40 @@ def predict(checkpoint, pulses, device = 'cpu', batch_size = 65536, time_step = 
     model, metadata = load_checkpoint(checkpoint, device) if isinstance(checkpoint, (str, os.PathLike)) else checkpoint
     if time_step is not None:
         check_time_step(metadata, time_step)
-    pulses = np.asarray(pulses)
-    ok = np.isfinite(threshold_crossing(pulses, metadata['crossing_threshold']))
+    inputs = model_inputs(pulses, metadata)
+    ok = inputs[2]
     if not ok.all():
         warnings.warn(f"{(~ok).sum()} of {len(ok)} pulses never cross the threshold {metadata['crossing_threshold']} "
                       'on a rising edge (no pulse, pile-up, a clipped record): their timestamps are NaN.')
-        times = np.full(len(pulses), np.nan)
-        if ok.any():
-            times[ok] = predict((model, metadata), pulses[ok], device, batch_size)
+    return model_times(model, metadata, inputs, device, batch_size)
+
+
+def model_inputs(pulses, metadata):
+    """What a model with this metadata reads from max-normalised pulses (N, M): (features, edge, ok), ok the pulses
+    that cross its threshold on a rising edge, features and edge samples of those."""
+    pulses = np.asarray(pulses)
+    ok = np.isfinite(threshold_crossing(pulses, metadata['crossing_threshold']))
+    if not ok.any():
+        return np.zeros((0,), np.float32), np.zeros(0, int), ok
+    crops, edge = crop_pulses(pulses[ok], metadata['crossing_threshold'], metadata['before_samples'],
+                              metadata['after_samples'])
+    return np.asarray(model_features(crops, metadata), dtype = np.float32), edge, ok
+
+
+def model_times(model, metadata, inputs, device = 'cpu', batch_size = 65536):
+    """Timestamps (ns, as predict) from model_inputs; NaN where a pulse does not cross the threshold."""
+    features, edge, ok = inputs
+    times = np.full(len(ok), np.nan)
+    if not ok.any():
         return times
-    crops, edge = crop_pulses(pulses, metadata['crossing_threshold'], metadata['before_samples'], metadata['after_samples'])
-    features = np.asarray(model_features(crops, metadata), dtype = np.float32)
+    model.eval()
     out = []
     with torch.no_grad():
         for i in range(0, len(features), batch_size):
             out.append(model(torch.from_numpy(features[i:i + batch_size]).to(device)).squeeze(-1).cpu().numpy())
     # Back on the record: the network's time is up to a constant of its own, so the edge sample is enough
-    return np.concatenate(out).astype(np.float64) + metadata['time_step_ns'] * edge
+    times[ok] = np.concatenate(out).astype(np.float64) + metadata['time_step_ns'] * edge
+    return times
 
 
 def time_of_flight(checkpoints, pulses_0, pulses_1, device = 'cpu', time_step = None):

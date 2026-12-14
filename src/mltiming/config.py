@@ -33,6 +33,8 @@ class Config:
     batch_size: int = 32
     epochs: int = 750
     learning_rate: float = 1e-5
+    ctr_every: int = None             # mltiming train: the CTR on the held-out test coincidences every this many
+                                      # epochs (the knee); needs two detectors or more
     settings: dict = field(default_factory = dict)   # given own settings of model types and pair generators
     plugins: list = field(default_factory = list)    # imported before the config is checked (absolute paths, modules)
 
@@ -61,7 +63,7 @@ class Config:
 
 
 FIELDS = {f.name: f.type for f in fields(Config) if f.name not in ('settings', 'plugins')}
-POSITIVE = ('time_step', 'epochs', 'batch_size', 'learning_rate', 'before_ns', 'after_ns', 'max_delay_ns', 'baseline_samples', 'gate_fwhm',
+POSITIVE = ('time_step', 'epochs', 'batch_size', 'learning_rate', 'ctr_every', 'before_ns', 'after_ns', 'max_delay_ns', 'baseline_samples', 'gate_fwhm',
             'n_events', 'n_train', 'n_val')
 FRACTION = ('threshold',)                # strictly between 0 and 1 (of the pulse maximum)
 
@@ -240,13 +242,17 @@ DATASET_KEYS = {'data': str, 'out': str, 'detectors': dict, 'gate': dict, 'gate_
 def load_experiment(path):
     """(exp, cfg) of the experiment file at `path`: exp its dataset keys (DATASET_KEYS, types checked; `data` and `out`
     relative to the file made absolute; `yaml` the file's own path), cfg its training Config (load_config). ValueError
-    on a missing `data`, `out`, `time_step` or `pairs`, and on whatever load_config finds."""
+    on a missing `data`, `out`, `time_step`, `pairs` or `detectors`, on real pairs with a detector without its copy,
+    and on whatever load_config finds."""
     with open(path) as f:
         raw = yaml.safe_load(f) or {}
     where = f'{path}: '
     if raw.get('pairs') is None:
-        raise ValueError(f'{where}`pairs` is required: virtual (the pulse is its own copy; every channel is a detector) '
-                         'or real (a recorded copy of each pulse; the channels go in twos, timed then copy)')
+        raise ValueError(f'{where}`pairs` is required: virtual (each pulse is its own copy) or real (each pulse with '
+                         'its recorded copy)')
+    if not raw.get('detectors'):
+        raise ValueError(f'{where}`detectors` is required: the channel of each detector, {{A: 0, B: 1}}, or its timed '
+                         'channel and recorded copy, {A: [0, 1], B: [2, 3]}')
     cfg = load_config(path)
     exp = {k: check_range(k, typed(k, raw[k], kind, where), where) for k, kind in DATASET_KEYS.items() if k in raw}
     for k in ('data', 'out'):
@@ -254,6 +260,9 @@ def load_experiment(path):
             raise ValueError(f'{where}`{k}` is required')
     if cfg.time_step is None:
         raise ValueError(f'{where}`time_step` is required: the sampling step of the data (ns)')
+    from .data import detector_channels
+    from .pairs import pair_type
+    exp['detectors'] = detector_channels(None, pair_type(cfg.pairs).recorded_copy, exp['detectors'], where)
     here = os.path.dirname(os.path.abspath(path))
     for k in ('data', 'out'):
         exp[k] = os.path.join(here, os.path.expanduser(exp[k]))

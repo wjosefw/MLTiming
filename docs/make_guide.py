@@ -105,15 +105,15 @@ S += [P('4. Your data', 'h1'),
                'data sampled at the step it was trained at.'])]
 
 S += [P('5. The experiment file', 'h1'),
-      P(M('data') + ', ' + M('out') + ', ' + M('time_step') + ' and ' + M('pairs') + ' are required. Keys you leave '
+      P(M('data') + ', ' + M('out') + ', ' + M('time_step') + ', ' + M('detectors') + ' and ' + M('pairs') + ' are required. Keys you leave '
         'out keep their defaults; a mistyped key or value stops the command before it does any work, and names it. '
         'Paths are relative to the experiment file.'),
       code('''
 data: run.npy                 # the array (N, M, C)
 out: prepared                 # where everything is written
 time_step: 0.2                # sampling step, ns
-pairs: virtual                # virtual or real: also says what the channels are
-detectors: {A: 0, B: 1}       # optional: name or choose channels
+detectors: {A: 0, B: 1}       # the channel of each detector, or {A: [0, 1], ...}: [timed, copy]
+pairs: virtual                # virtual or real: how the training pairs are made
 
 n_train: 15000                # training singles per detector
 n_val: 5000                   # validation singles per detector
@@ -133,6 +133,7 @@ epochs: 750
 batch_size: 32
 learning_rate: 1.0e-5
 seed: 42
+ctr_every: null               # CTR against epoch every this many epochs (section 8)
 plugins: []                   # Python files or modules that add model types or pair generators
 '''),
       P('The own settings of the model types (' + M('num_neurons') + ', ' + M('moments_order') + ', ' +
@@ -141,21 +142,17 @@ plugins: []                   # Python files or modules that add model types or 
 
 # ----------------------------------------------------------------------------------------------------------------
 S += [P('6. Which channels are which detector', 'h1'),
-      P('Without ' + M('detectors') + ', ' + M('pairs') + ' says what the channels are: with ' + M('virtual') +
-        ' every channel is a detector (' + M('ch0') + ', ' + M('ch1') + ', …); with ' + M('real') + ' they go in '
-        'twos, the timed channel then its copy (' + M('ch0') + ' = [0, 1], ' + M('ch2') + ' = [2, 3], …).'),
-      table([['Array', 'pairs: virtual', 'pairs: real'],
-             ['(N, M)', 'one detector, ch0 (no test set)', 'refused: no copy'],
-             ['(N, M, 2)', 'two detectors, ch0 and ch1; test ch0 − ch1', 'one detector with its copy, ch0 = [0, 1] '
-              '(no test set)'],
-             ['(N, M, 4)', 'four detectors; six test pairs', 'two detectors with copies, ch0 = [0, 1], ch2 = [2, 3]; '
-              'test ch0 − ch2'],
-             ['(N, M, 3)', 'three detectors; three test pairs', 'refused: the channels go in twos']],
-            [0.14, 0.4, 0.46]),
-      P('Wired in another order, name the channels: ' + M('detectors: {A: [0, 3], B: [1, 2]}') + ' ([timed, copy] '
-        'for each). With ' + M('detectors') + ' given, ' + M('pairs') + ' can change without a new ' +
-        M('prepare') + ' (virtual pairs train on the timed channel and ignore the copy); without it, switching ' +
-        M('pairs') + ' changes the detectors, and ' + M('train') + ' asks for ' + M('prepare') + ' again.')]
+      P(M('detectors') + ' is required and is the one place that says what the channels are: the channel of each '
+        'detector, or its timed channel and recorded copy. ' + M('pairs') + ' only says how training uses them.'),
+      table([['detectors', 'pairs: virtual', 'pairs: real'],
+             [M('{A: 0}'), 'one detector (no test set)', 'refused: no copy'],
+             [M('{A: 0, B: 1}'), 'two detectors; test A − B', 'refused: no copies'],
+             [M('{A: [0, 1], B: [2, 3]}'), 'two detectors, the copies ignored; test A − B',
+              'two detectors with their copies; test A − B']],
+            [0.26, 0.37, 0.37]),
+      P('The same prepared data serve both: ' + M('pairs') + ' can change without a new ' + M('prepare') +
+        ', so virtual and real pairs are compared on the same singles and test coincidences. Changing ' +
+        M('detectors') + ' needs ' + M('prepare') + ' again (' + M('train') + ' says so).')]
 
 # ----------------------------------------------------------------------------------------------------------------
 S += [P('7. prepare: energy, gate and splits', 'h1'),
@@ -197,7 +194,11 @@ S += [P('8. train: the crop, the pairs and the network', 'h1'),
                M('model_type') + ' or ' + M('pairs') + ' and training again keeps the other models.',
                M('figures/&lt;name&gt;_loss.png') + ': training and validation loss; ' + M('_val_delays.png') +
                ' and ' + M('_val_error.png') + ': the predicted against the true delay differences of the '
-               'validation pairs.'])]
+               'validation pairs.',
+               'With ' + M('ctr_every: 25') + ' (two detectors or more), the held-out test coincidences are timed every '
+               '25 epochs and ' + M('figures/&lt;model_type&gt;_&lt;pairs&gt;_ctr_epochs.png') + ' shows the CTR against '
+               'epoch, with LED and CFD once ' + M('infer') + ' has run: where training stops improving (the knee). '
+               'Training itself is unchanged.'])]
 
 # ----------------------------------------------------------------------------------------------------------------
 S += [P('9. infer: the CTR table', 'h1'),
@@ -252,7 +253,8 @@ S += [P('10. Virtual or real pairs', 'h1'),
 data: run.npy                 # (N, M, 4): two detectors, each split by a cable
 out: prepared
 time_step: 0.2
-pairs: real                   # ch0 = [0, 1], ch2 = [2, 3]
+detectors: {A: [0, 1], B: [2, 3]}   # [timed, copy]
+pairs: real
 copy_delay_ns: 1.13           # the copy arrives 1.13 ns after the timed channel
 '''),
       P('Training measures the copy delay at 5, 10 and 20 % of the maximum, stores it in the checkpoint, and warns '
@@ -323,8 +325,8 @@ S += [P('13. Running times', 'h1'),
 
 S += [H('14. Common problems',
       table([['Message or symptom', 'Cause and fix'],
-             ['`pairs` is required', 'Add ' + M('pairs: virtual') + ' or ' + M('pairs: real') + ' to the experiment '
-              'file: it also says what the channels are (section 6).'],
+             ['`pairs` / `detectors` is required', 'Add ' + M('pairs') + ' (virtual or real) and ' + M('detectors') +
+              ' (the channels, section 6) to the experiment file.'],
              ['unknown config key(s): …', 'A misspelt key; the message names it and lists the known ones.'],
              ['the pulses look negative / the records do not start near zero', 'Flip the sign, subtract each '
               'record\'s baseline, and save the array again.'],
@@ -332,10 +334,9 @@ S += [H('14. Common problems',
               ' (where the peak is) or ' + M('gate') + '.'],
              ['… coincidences for n_train + n_val', 'Too few coincidences for the splits and a test set: lower ' +
               M('n_train') + ' and ' + M('n_val') + ', or use more events.'],
-             ['real pairs read the channels in twos', 'An odd number of channels with ' + M('pairs: real') + ': '
+             ['real pairs need each detector\'s recorded copy', M('pairs: real') + ' with single-channel detectors: '
               'give ' + M('detectors') + ' as {name: [timed, copy]}.'],
-             ['prepared for virtual pairs, which read the channels as other detectors', M('pairs') + ' changed '
-              'without ' + M('detectors') + ': run ' + M('mltiming prepare') + ' again.'],
+             ['prepared for the detectors …', M('detectors') + ' changed: run ' + M('mltiming prepare') + ' again.'],
              ['prepared at 0.2 ns, the file says time_step …', M('time_step') + ' changed: run ' +
               M('mltiming prepare') + ' again.'],
              ['Only N pre-trigger samples before the rising edges', 'A short pre-trigger: set ' +

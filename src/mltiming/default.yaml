@@ -3,23 +3,22 @@
 #   mltiming prepare experiment.yaml     # the data -> training singles and test coincidences
 #   mltiming train experiment.yaml       # one model per detector
 #   mltiming infer experiment.yaml       # the CTR table: LED, CFD and the network
-# Any key left out keeps its default (data, out, time_step and pairs have none); a mistyped key or value stops the
-# command with its name.
+# Any key left out keeps its default (data, out, time_step, detectors and pairs have none); a mistyped key or value
+# stops the command with its name.
 
 # Data: one NumPy array (N events, M samples, C channels), positive, baseline-subtracted pulses
 data: run.npy             # required: .npy, or .npz with the array under 'data' (relative to this file)
 out: prepared             # required: where everything is written (relative to this file)
 time_step: null           # required: sampling step of the data (ns)
-pairs: null               # required: how the training pairs are made, and what the channels are
-                          #   virtual  each pulse is its own copy; every channel is a detector (ch0, ch1, ...)
-                          #   real     each pulse has a recorded copy (e.g. split with a cable delay); the channels
-                          #            go in twos, timed then copy: (0, 1), (2, 3), ... are detectors ch0, ch2, ...
+detectors: null           # required: what the channels are. {name: channel}, e.g. {A: 0, B: 1}, or with a recorded
+                          # copy of each pulse (e.g. the signal split), {name: [timed, copy]}, e.g. {A: [0, 1], B: [2, 3]}
+pairs: null               # required: how the training pairs are made
+                          #   virtual  each pulse is its own copy (a recorded copy is ignored)
+                          #   real     each pulse with its recorded copy: detectors as [timed, copy]
+                          # Changing it needs no new `mltiming prepare`.
 copy_delay_ns: null       # real pairs (required): delay of the copy after the timed channel (ns, either sign), e.g.
                           # from the cable length; one value, or one per detector ([1.0, 1.0]). Training also measures
                           # it at 5, 10 and 20 % of the maximum and warns if they disagree.
-detectors: null           # to name or choose channels: {name: channel}, e.g. {A: 0, B: 1}, or {name: [timed, copy]},
-                          # e.g. {A: [0, 1]}. Default: as `pairs` reads them. Given, `pairs` can change without
-                          # a new `mltiming prepare` (virtual pairs ignore a recorded copy)
 baseline_samples: null    # samples of baseline at the start of each record, where the noise is measured. Left empty:
                           # the first 40 ns, ending 8 ns before the edge (needs >= 10 samples). Set it for records
                           # with a short pre-trigger.
@@ -54,6 +53,9 @@ seed: 42
 batch_size: 32
 epochs: 750
 learning_rate: 1.0e-5
+ctr_every: null           # every this many epochs (e.g. 25), mltiming train times each detector's held-out test
+                          # coincidences and draws the CTR against epoch (models/figures/<model>_ctr_epochs.png):
+                          # where it stops improving or turns (the knee). Needs two detectors or more. Default: off
 
 # Python files (relative to this file) or modules that add model types or pair generators
 plugins: []

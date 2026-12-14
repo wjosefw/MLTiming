@@ -63,6 +63,7 @@ def test_measured_gate_is_on_the_photopeak():
 def test_prepare_two_detectors(coincidences, tmp_path):
     path, x = coincidences
     cfg, ev = P.load_dataset(write_yaml(tmp_path, data=str(path), out=str(tmp_path / 'out'), time_step=0.2,
+                                       detectors={'ch0': 0, 'ch1': 1},
                                        n_train=500, n_val=100))
     info = P.prepare(cfg, ev, figure=False)
     out = tmp_path / 'out'
@@ -93,24 +94,25 @@ def test_real_pairs_layout(tmp_path):
     assert np.load(tmp_path / 'out' / 'test_A_B.npz')['data'].shape[1:] == (M, 2) and t['channels'] == [0, 2]
 
 
-def test_pairs_say_what_the_channels_are(tmp_path):
-    """Without `detectors`: virtual pairs, every channel is a detector; real pairs, the channels in twos (timed, copy)."""
+def test_detectors_say_what_the_channels_are(tmp_path):
+    """`detectors` is required and alone says what the channels are; pairs only how training uses them."""
     x = np.zeros((10, M, 4), np.float32)
     np.save(tmp_path / 'four.npy', x)
-    np.save(tmp_path / 'three.npy', x[:, :, :3])
-    base = dict(out='out', time_step=0.2)
+    base = dict(data='four.npy', out='out', time_step=0.2)
     det = lambda **k: P.load_dataset(write_yaml(tmp_path, **base, **k))[0]['detectors']
-    assert det(data='four.npy') == {'ch0': 0, 'ch1': 1, 'ch2': 2, 'ch3': 3}
-    assert det(data='four.npy', pairs='real', copy_delay_ns=1.0) == {'ch0': [0, 1], 'ch2': [2, 3]}
-    assert det(data='four.npy', pairs='real', copy_delay_ns=1.0, detectors={'A': [1, 0]}) == {'A': [1, 0]}
-    with pytest.raises(ValueError, match='in twos'):
-        det(data='three.npy', pairs='real', copy_delay_ns=1.0)
+    with pytest.raises(ValueError, match='`detectors` is required'):
+        det()
+    both = {'A': [0, 1], 'B': [2, 3]}
+    assert det(detectors=both) == det(detectors=both, pairs='real', copy_delay_ns=1.0) == both
+    assert det(detectors={'A': [1, 0]}, pairs='real', copy_delay_ns=1.0) == {'A': [1, 0]}
     with pytest.raises(ValueError, match='recorded copy'):
-        det(data='four.npy', pairs='real', copy_delay_ns=1.0, detectors={'A': 0, 'B': 2})
-    with pytest.raises(ValueError, match='`gate` names ch1, not detectors'):      # ch1 is ch0's copy
-        det(data='four.npy', pairs='real', copy_delay_ns=1.0, gate={'ch0': [0, 1], 'ch1': [0, 1]})
+        det(pairs='real', copy_delay_ns=1.0, detectors={'A': 0, 'B': 2})
+    with pytest.raises(ValueError, match='all single channels, or all'):
+        det(detectors={'A': 0, 'B': [2, 3]})
+    with pytest.raises(ValueError, match='`gate` names ch1, not detectors'):
+        det(detectors={'ch0': [0, 1]}, gate={'ch0': [0, 1], 'ch1': [0, 1]})
     with pytest.raises(ValueError, match='`photopeak_search` names B'):
-        det(data='four.npy', detectors={'A': 0}, photopeak_search={'B': [0, 1]})
+        det(detectors={'A': 0}, photopeak_search={'B': [0, 1]})
 
 
 def test_only_positive_baseline_subtracted_pulses(coincidences, tmp_path):
@@ -119,7 +121,7 @@ def test_only_positive_baseline_subtracted_pulses(coincidences, tmp_path):
     for name, bad, match in (('neg', x * np.array([1, -1], np.float32), 'channel 1: the pulses look negative'),
                              ('adc', (14000 - 3000 * x).astype(np.uint16), 'channel 0: the records do not start near zero')):
         np.save(tmp_path / f'{name}.npy', bad)
-        cfg, ev = P.load_dataset(write_yaml(tmp_path, data=f'{name}.npy', out='out', time_step=0.2))
+        cfg, ev = P.load_dataset(write_yaml(tmp_path, data=f'{name}.npy', out='out', time_step=0.2, detectors={'ch0': 0, 'ch1': 1}))
         with pytest.raises(ValueError, match=match):
             P.prepare(cfg, ev, figure=False)
 
@@ -128,18 +130,18 @@ def test_only_numpy_events(coincidences, tmp_path):
     _, x = coincidences
     np.ascontiguousarray(x, np.float32).tofile(tmp_path / 'events.dat')
     with pytest.raises(ValueError, match='NumPy'):
-        P.load_dataset(write_yaml(tmp_path, data='events.dat', out='out', time_step=0.2))
+        P.load_dataset(write_yaml(tmp_path, data='events.dat', out='out', time_step=0.2, detectors={'ch0': 0, 'ch1': 1}))
     np.savez(tmp_path / 'events.npz', data=x)
-    cfg, ev = P.load_dataset(write_yaml(tmp_path, data='events.npz', out='out', time_step=0.2))
+    cfg, ev = P.load_dataset(write_yaml(tmp_path, data='events.npz', out='out', time_step=0.2, detectors={'ch0': 0, 'ch1': 1}))
     assert ev.shape == x.shape and cfg['detectors'] == {'ch0': 0, 'ch1': 1}
 
 
 def test_config_errors(coincidences, tmp_path):
     path, _ = coincidences
     with pytest.raises(ValueError, match='time_step'):
-        P.load_dataset(write_yaml(tmp_path, data=str(path), out='out'))
+        P.load_dataset(write_yaml(tmp_path, data=str(path), out='out', detectors={'ch0': 0, 'ch1': 1}))
     with pytest.raises(ValueError, match='unknown config key'):
-        P.load_dataset(write_yaml(tmp_path, data=str(path), out='out', time_step=0.2, gates={}))
+        P.load_dataset(write_yaml(tmp_path, data=str(path), out='out', time_step=0.2, detectors={'ch0': 0, 'ch1': 1}, gates={}))
     with pytest.raises(ValueError, match='channel 5'):
         P.load_dataset(write_yaml(tmp_path, data=str(path), out='out', time_step=0.2, detectors={'a': 5}))
 
@@ -149,6 +151,7 @@ def test_splits_are_the_first_coincidences(coincidences, tmp_path):
     error."""
     path, x = coincidences
     cfg, ev = P.load_dataset(write_yaml(tmp_path, data=str(path), out=str(tmp_path / 'out'), time_step=0.2,
+                                       detectors={'ch0': 0, 'ch1': 1},
                                        n_train=300, n_val=100))
     info = P.prepare(cfg, ev, figure=False)
     e = P.energies(x)
@@ -158,6 +161,7 @@ def test_splits_are_the_first_coincidences(coincidences, tmp_path):
     tr, va = np.load(tmp_path / 'out' / 'ch0_train.npz')['data'], np.load(tmp_path / 'out' / 'ch0_val.npz')['data']
     assert np.array_equal(tr, norm[:300]) and np.array_equal(va, norm[300:])
     cfg, ev = P.load_dataset(write_yaml(tmp_path, data=str(path), out=str(tmp_path / 'out'), time_step=0.2,
+                                       detectors={'ch0': 0, 'ch1': 1},
                                        n_train=100000, n_val=1))
     with pytest.raises(ValueError, match='lower n_train and n_val'):
         P.prepare(cfg, ev, figure=False)
@@ -179,7 +183,8 @@ def test_test_coincidences_per_detector_pair(tmp_path):
     n = 6000
     x = np.stack([pulses(spectrum(n, rng), rng) for _ in range(3)], -1)
     np.save(tmp_path / 'three.npy', x)
-    cfg, ev = P.load_dataset(write_yaml(tmp_path, data='three.npy', out='out', time_step=0.2, n_train=500, n_val=100))
+    cfg, ev = P.load_dataset(write_yaml(tmp_path, data='three.npy', out='out', time_step=0.2,
+                                       detectors={'ch0': 0, 'ch1': 1, 'ch2': 2}, n_train=500, n_val=100))
     info = P.prepare(cfg, ev, figure=False)
     assert list(info['test']) == ['ch0 - ch1', 'ch0 - ch2', 'ch1 - ch2']
     for pair, t in info['test'].items():
