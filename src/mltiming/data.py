@@ -34,8 +34,8 @@ def same_time_step(a, b):
 
 def detector_channels(channels, nch = None, where = ''):
     """
-    The experiment file's `detectors`, {name: channel}, checked: each detector one channel (a whole number from 0),
-    and, if `nch` (the channels of the data) is given, one the data have. ValueError otherwise.
+    The experiment file's `detectors`, {name: channel}, checked: each detector one channel (a whole number from 0), no
+    channel twice, and, if `nch` (the channels of the data) is given, one the data have. ValueError otherwise.
     """
     if not isinstance(channels, dict) or not channels:
         raise ValueError(f'{where}detectors: the channel of each detector, {{A: 0, B: 1}}')
@@ -45,6 +45,9 @@ def detector_channels(channels, nch = None, where = ''):
             raise ValueError(f'{where}detector {name}: {ch!r}: a detector is one channel (a whole number, from 0)')
         if ch < 0 or (nch is not None and ch >= nch):
             raise ValueError(f'{where}detector {name}: channel {ch} does not exist (the data have {nch}, from 0)')
+        if ch in dets.values():
+            raise ValueError(f'{where}detectors: channel {ch} is given twice ({list(dets)[list(dets.values()).index(ch)]} '
+                             f'and {name}): each detector is its own channel')
         dets[str(name)] = ch
     return dets
 

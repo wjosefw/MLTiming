@@ -31,14 +31,15 @@ def test_prepare_train_infer(tmp_path, capsys):
     path = write_yaml(tmp_path, **BASE)
     run(['prepare', path], ['train', path], ['infer', path])
     out = tmp_path / 'out'
-    res = json.load(open(out / 'results.json'))['ch0 - ch1']
+    res = json.load(open(out / 'results_CNN_regular.json'))['ch0 - ch1']
     assert [r['method'] for r in res['methods']] == ['LED', 'CFD', 'CNN, regular pairs']
     for d in ('ch0', 'ch1'):                              # each detector's own model settings
         meta = json.load(open(out / 'models' / f'CNN_regular_{d}.json'))
         assert f"{d}: 2 epochs, window {meta['before_samples']} + {meta['after_samples']} samples" in res['methods'][2]['setting']
     assert res['methods'][0]['ctr_held_out'] == pytest.approx(333, rel=0.15)      # LED
     assert res['methods'][1]['ctr_held_out'] == pytest.approx(333, rel=0.15)      # CFD
-    assert {'results.md', 'results.png', 'reference.json', 'reference.png', 'test_ch0_ch1.npz'} <= set(os.listdir(out))
+    assert {'results_CNN_regular.md', 'results_CNN_regular.png', 'reference.json', 'reference.png',
+            'test_ch0_ch1.npz'} <= set(os.listdir(out))
 
     # another model type: trained beside the first; infer times the one the file names
     ckpt = out / 'models' / 'CNN_regular_ch0.pt'
@@ -46,7 +47,8 @@ def test_prepare_train_infer(tmp_path, capsys):
     path = write_yaml(tmp_path, **BASE, model_type='MLP')
     run(['train', path], ['infer', path])
     assert ckpt.stat().st_mtime_ns == stamp and (out / 'models' / 'MLP_regular_ch1.pt').exists()
-    assert json.load(open(out / 'results.json'))['ch0 - ch1']['methods'][2]['method'] == 'MLP, regular pairs'
+    assert json.load(open(out / 'results_MLP_regular.json'))['ch0 - ch1']['methods'][2]['method'] == 'MLP, regular pairs'
+    assert (out / 'results_CNN_regular.md').exists()                       # the first model's results stay
 
     # new data: every detector timed, the CTR printed; files only with --output
     capsys.readouterr()
@@ -81,11 +83,15 @@ def test_commands_in_order(tmp_path):
     main(['prepare', path])
     with pytest.raises(SystemExit, match='run `mltiming train'):
         main(['infer', path])
-    with pytest.raises(SystemExit, match='prepared at 0.2 ns'):
+    with pytest.raises(SystemExit, match=r'prepared with other settings: time_step \(0.2 there, 0.4 now\)'):
         main(['train', write_yaml(tmp_path, **{**BASE, 'time_step': 0.4})])
+    with pytest.raises(SystemExit, match=r'n_train \(\d+ there, 100 now\).*mltiming prepare'):
+        main(['infer', write_yaml(tmp_path, **{**BASE, 'n_train': 100})])
+    with pytest.raises(SystemExit, match='channel 0 is given twice'):
+        main(['prepare', write_yaml(tmp_path, **{**BASE, 'detectors': {'A': 0, 'B': 0}})])
     with pytest.raises(SystemExit, match='pairs must be one of'):
         main(['train', write_yaml(tmp_path, **{**BASE, 'pairs': 'real'})])
-    with pytest.raises(SystemExit, match='prepared for the detectors'):
+    with pytest.raises(SystemExit, match='prepared with other settings: detectors'):
         main(['train', write_yaml(tmp_path, **{**BASE, 'detectors': {'B': 1, 'A': 0}})])
     with pytest.raises(SystemExit, match='`detectors` is required'):
         main(['prepare', write_yaml(tmp_path, **{**BASE, 'detectors': None})])
@@ -100,14 +106,14 @@ def test_every_detector_pair(tmp_path):
     events(tmp_path, k=3, seed=1)
     path = write_yaml(tmp_path, **{**BASE, 'n_train': 400, 'n_val': 100, 'detectors': {'ch0': 0, 'ch1': 1, 'ch2': 2}})
     run(['prepare', path], ['train', path], ['infer', path])
-    res = json.load(open(tmp_path / 'out' / 'results.json'))
+    res = json.load(open(tmp_path / 'out' / 'results_CNN_regular.json'))
     info = json.load(open(tmp_path / 'out' / 'info.json'))
     assert list(res) == ['ch0 - ch1', 'ch0 - ch2', 'ch1 - ch2']
     for pair, r in res.items():
         assert [m['method'] for m in r['methods']] == ['LED', 'CFD', 'CNN, regular pairs']
         assert r['coincidences'] == info['test'][pair]['n']
         assert r['methods'][0]['ctr_held_out'] == pytest.approx(333, rel=0.2)      # LED (CFD: no CTR on one pair)
-    md = open(tmp_path / 'out' / 'results.md').read()
+    md = open(tmp_path / 'out' / 'results_CNN_regular.md').read()
     assert all(f'## {p} (' in md for p in res)
 
 
@@ -126,7 +132,7 @@ def test_ctr_every_epoch(tmp_path):
     n = json.load(open(tmp_path / 'out' / 'info.json'))['test']['ch0 - ch1']['n']
     assert t['epochs'].tolist() == [2, 4, 5] and t['ch0 - ch1'].shape == (3, n // 2)
     curve = json.load(open(models / 'CNN_regular_ctr_epochs.json'))['ch0 - ch1']
-    res = json.load(open(tmp_path / 'out' / 'results.json'))['ch0 - ch1']['methods'][2]
+    res = json.load(open(tmp_path / 'out' / 'results_CNN_regular.json'))['ch0 - ch1']['methods'][2]
     assert curve['epochs'] == [2, 4, 5] and curve['ctr'][-1] == pytest.approx(res['ctr_held_out'], abs=0.05)
     assert (models / 'figures' / 'CNN_regular_ctr_epochs.png').exists()
     path = write_yaml(tmp_path, **{**BASE, 'epochs': 7, 'ctr_every': 2})          # more epochs: the run continues

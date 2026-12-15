@@ -8,7 +8,7 @@ EXAMPLES = """
 one experiment file holds everything (`mltiming config > experiment.yaml` writes one with every default):
   mltiming prepare experiment.yaml     # the data -> each detector's training singles, each pair's test coincidences
   mltiming train experiment.yaml       # one model per detector
-  mltiming infer experiment.yaml       # the CTR table: LED, CFD and the network (out/results.md)
+  mltiming infer experiment.yaml       # the CTR table: LED, CFD and the network (out/results_<model>_<pairs>.md)
   mltiming infer experiment.yaml --data new.npy --output times.npz     # time new data
 """
 
@@ -61,11 +61,13 @@ def main(argv = None):
 
     p = sub.add_parser('infer', help = 'the CTR table: LED, CFD and the network on each pair\'s test coincidences',
                        description = 'Times each detector pair\'s test coincidences with LED, CFD and the trained '
-                                     'models (out/results.md); with --data, times new data instead.')
+                                     'models (out/results_<model_type>_<pairs>.md); with --data, times new data instead.')
     p.add_argument('experiment', help = experiment)
     p.add_argument('--data', help = 'new raw events to time, laid out as the file\'s `data` (N, M, C), positive and '
-                                    'baseline-subtracted; prints the CTR of every pair')
-    p.add_argument('--output', help = 'with --data: save the timestamps (ns) to this .npz file, one array per detector')
+                                    'baseline-subtracted; prints the CTR of every pair. A path from the current '
+                                    'directory (unlike `data` in the file, which is from the file\'s)')
+    p.add_argument('--output', help = 'with --data: save the timestamps (ns) to this .npz file, one array per detector '
+                                      '(a path from the current directory)')
     p.set_defaults(func = infer)
 
     args = parser.parse_args(argv)

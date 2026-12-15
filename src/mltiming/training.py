@@ -243,9 +243,9 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
               os.path.join(figures_dir, f'{name}_crop.png'))
     generator.figure(train_pulses, train, y_train, os.path.join(figures_dir, name))
     source = 'from the config' if window is None else (f"measured: baseline noise {100 * window['noise_sd']:.2f} % of "
-                                                         f"the maximum, crop ends at {100 * window['end_level']:.0f} % of the edge")
-    print(f'{name}: {len(train_pulses)} training and {len(val_pulses)} validation pulses ({cfg.pairs} pairs). Window '
-          f'{before} + {after} samples, delays up to {max_delay:g} ns ({source})', flush = True)
+                                                         f"the maximum, the undelayed crop ends at {100 * window['end_level']:.0f} % of the maximum")
+    print(f'{name}: {len(train_pulses)} training and {len(val_pulses)} validation pulses ({cfg.pairs} pairs). Crop '
+          f'{before} + {after} samples (before the edge sample + from it on), delays up to {max_delay:g} ns ({source})', flush = True)
 
     train, val, params = pair_features(train, val, cfg)
     metadata = build_metadata(cfg, before, after, max_delay, window, params, detectors)

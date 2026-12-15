@@ -19,6 +19,9 @@ Steps:
   5. pulses    normalised by mltiming's normalize_by_max; pulses with no crossing of `threshold`
                (mltiming's crop reference) are dropped.
 
+info.json also records the settings the prepared data depend on (PREPARED_BY): `mltiming train` and `infer` refuse
+an experiment file that has changed them since.
+
 Output (`out:`): {detector}_train.npz, {detector}_val.npz (N, M), test_{a}_{b}.npz per detector pair (N, M, 2) with
 the two detectors' channels (a's, then b's), each with its `time_step`, energy.png
 (spectra, photopeak fits, gates) and info.json (every setting as used, the photopeaks, the counts).
@@ -130,11 +133,28 @@ def measured_gate(e, search=None, gate_fwhm=GATE_FWHM):
 # ----------------------------------------------------------------------------------------------------------------------
 # Dataset description
 # ----------------------------------------------------------------------------------------------------------------------
-def load_dataset(path):
-    """The dataset keys of the experiment file at `path`, completed with the defaults (module docstring), with the
-    time step, threshold and baseline_samples of its training settings. Returns (cfg, events)."""
-    exp, train = load_experiment(path)
+PREPARED_BY = ('data', 'time_step', 'detectors', 'n_events', 'gate', 'gate_fwhm', 'photopeak_search', 'n_train', 'n_val',
+               'threshold')       # the settings the prepared data depend on: info.json records them
+
+
+def dataset_settings(exp, train):
+    """The dataset keys of a load_experiment'ed file (exp), completed with the defaults (module docstring), with the
+    time step, threshold and baseline_samples of its training settings (train, a Config)."""
     cfg = dict(exp, time_step=train.time_step, threshold=train.threshold, baseline_samples=train.baseline_samples)
+    for k, v in (('gate_fwhm', GATE_FWHM), ('n_train', 15000), ('n_val', 5000)):
+        cfg.setdefault(k, v)
+    return cfg
+
+
+def recorded(cfg):
+    """The PREPARED_BY settings of a dataset_settings cfg, as info.json holds them."""
+    return json.loads(json.dumps({k: cfg.get(k) for k in PREPARED_BY}))
+
+
+def load_dataset(path):
+    """The dataset settings of the experiment file at `path` (dataset_settings), checked against the data. Returns
+    (cfg, events)."""
+    cfg = dataset_settings(*load_experiment(path))
     x = open_events(cfg['data'])
     nch = x.shape[2]
     cfg['detectors'] = detector_channels(cfg['detectors'], nch, f"{cfg['data']}: ")     # the channels exist
@@ -148,8 +168,6 @@ def load_dataset(path):
                              f"{', '.join(cfg['detectors'])})")
         if v:
             cfg[key] = {str(k): x for k, x in v.items()}
-    for k, v in (('gate_fwhm', GATE_FWHM), ('n_train', 15000), ('n_val', 5000)):
-        cfg.setdefault(k, v)
     return cfg, x
 
 
@@ -219,7 +237,7 @@ def prepare(cfg, x, figure=True):
         ok = np.all([np.isfinite(threshold_crossing(p[:, :, k], cfg['threshold'])) for k in range(len(chs))], axis=0)
         return p[ok], int((~ok).sum())
 
-    info = dict(data=cfg['data'], events=n, samples=int(x.shape[1]), time_step=cfg['time_step'],
+    info = dict(settings=recorded(cfg), data=cfg['data'], events=n, samples=int(x.shape[1]), time_step=cfg['time_step'],
                 detectors=dets,
                 gate={d: list(g) for d, g in gates.items()},
                 gate_source={d: 'given' if d in given else
@@ -315,13 +333,20 @@ def run_prepare(path):
     return info
 
 
+NO_CROSSING = 'no crossing of `threshold` on a rising edge: no pulse, pile-up or a clipped record'
+
+
 def summary(info):
     """Print the gates, photopeaks and counts of a prepared dataset."""
     for d in info['detectors']:
         p = info['photopeak'][d]
         peak = '' if p is None else f", photopeak {p['mean']:.4g} ({100 * p['resolution_fwhm']:.1f} % FWHM)"
+        dropped = info[d]['dropped_no_crossing']
         print(f"{d}: gate {info['gate'][d][0]:.4g} - {info['gate'][d][1]:.4g} ({info['gate_source'][d]}){peak}; "
-              f"{info['in_gate'][d]} in the gate; {info[d]['train']} training, {info[d]['val']} validation singles")
+              f"{info['in_gate'][d]} in the gate; {info[d]['train']} training, {info[d]['val']} validation singles"
+              + (f' ({dropped} left out: {NO_CROSSING})' if dropped else ''))
     for pair, t in info.get('test', {}).items():
-        print(f"test {pair}: {t['n']} coincidences ({t['coincidences']} with both in their gates)")
+        dropped = t['dropped_no_crossing']
+        print(f"test {pair}: {t['n']} coincidences ({t['coincidences']} with both in their gates"
+              + (f'; {dropped} left out: {NO_CROSSING}' if dropped else '') + ')')
 

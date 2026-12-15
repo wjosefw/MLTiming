@@ -13,9 +13,10 @@ writes the CTR against epoch of every detector pair: out/models/<model_type>_<pa
 figures/<model_type>_<pairs>_ctr_epochs.png (the knee). It needs two detectors or more (a test set).
 
 infer writes, in `out`: reference.json and reference.png (the LED and CFD settings, chosen on the even-numbered test
-coincidences), results.json and results.md: for each detector pair, the CTR of LED, CFD and the network on the
-held-out (odd-numbered) half of its test coincidences and on all of them, and results.png: their held-out TOF
-histograms with the Gaussian fits. The LED and CFD reference is computed again at every infer, though it depends only on
+coincidences), and, for the model type and pairs the file names, results_<model_type>_<pairs>.json and .md: for each
+detector pair, the CTR of LED, CFD and the network on the held-out (odd-numbered) half of its test coincidences and on
+all of them, and results_<model_type>_<pairs>.png: their held-out TOF histograms with the Gaussian fits. Each model's
+results stay beside the others'. The LED and CFD reference is computed again at every infer, though it depends only on
 the prepared data (about 5 min for 18,000 coincidences on a CPU): reusing reference.json is a possible improvement.
 """
 import json
@@ -27,22 +28,24 @@ from . import prepare as P
 from . import reference as R
 from .analysis import SUB_SAMPLE_CTR, suspicious_ctr
 from .config import load_experiment
-from .data import open_events, same_time_step
+from .data import open_events
 
 
 def prepared(exp, cfg):
-    """info.json of the prepared data; ValueError if there is none, or its time step or detectors are not the file's."""
+    """info.json of the prepared data; ValueError if there is none, or it was prepared with other settings than the
+    file's (prepare.PREPARED_BY)."""
     path = os.path.join(exp['out'], 'info.json')
+    yml = os.path.relpath(exp['yaml'])
     if not os.path.isfile(path):
-        raise ValueError(f"{exp['out']}: no prepared data: run `mltiming prepare {os.path.relpath(exp['yaml'])}` first")
+        raise ValueError(f"{exp['out']}: no prepared data: run `mltiming prepare {yml}` first")
     with open(path) as f:
         info = json.load(f)
-    if not same_time_step(info['time_step'], cfg.time_step):
-        raise ValueError(f"the data in {exp['out']} were prepared at {info['time_step']:g} ns, the file says "
-                         f'time_step {cfg.time_step:g}: run `mltiming prepare` again')
-    if info['detectors'] != exp['detectors']:
-        raise ValueError(f"the data in {exp['out']} were prepared for the detectors {info['detectors']}, the file says "
-                         f"{exp['detectors']}: run `mltiming prepare` again")
+    now = P.recorded(P.dataset_settings(exp, cfg))
+    differ = [k for k in now if info['settings'].get(k) != now[k]]
+    if differ:
+        what = ', '.join(f"{k} ({info['settings'].get(k)!r} there, {now[k]!r} now)" for k in differ)
+        raise ValueError(f"the data in {exp['out']} were prepared with other settings: {what}. Run "
+                         f'`mltiming prepare {yml}` again')
     return info
 
 
@@ -81,7 +84,7 @@ def held_out(exp, info, detector):
 
 
 def ctr_curves(exp, cfg, info):
-    """CTR against epoch of every detector pair, from the timestamps train saved (held-out half, as results.md).
+    """CTR against epoch of every detector pair, from the timestamps train saved (held-out half, as the results table).
     Writes models/<model>_ctr_epochs.json and figures/<model>_ctr_epochs.png; returns {pair: {epochs, ctr, err}}."""
     name = f'{cfg.model_type}_{cfg.pairs}'
     times = {d: np.load(checkpoint(exp, cfg, d) + '_test_times.npz') for d in info['detectors']}
@@ -141,7 +144,7 @@ def fmt(v, e):
 
 
 def table(results):
-    """results.md: one table per detector pair."""
+    """The results table (results_<model_type>_<pairs>.md): one table per detector pair."""
     lines = ['# CTR (ps, FWHM)', '',
              'Held-out half: the odd-numbered coincidences (LED and CFD settings chosen on the even ones). All events: '
              'every coincidence.', '']
@@ -158,7 +161,7 @@ def table(results):
         lines.append('')
     if flagged:
         lines += ['\\* Not a timing resolution: the TOF sits on the sampling grid, or the CTR is below '
-                  f'{SUB_SAMPLE_CTR:g} of the sampling step (usually an undertrained model; results.json says which).', '']
+                  f'{SUB_SAMPLE_CTR:g} of the sampling step (usually an undertrained model; the .json beside this file says which).', '']
     return '\n'.join(lines)
 
 
@@ -230,14 +233,15 @@ def infer(path, data=None, output=None, device=None):
                          ctr_held_out=held, err_held_out=err_held, ctr_all=full, err_all=err_full,
                          flag=suspicious_ctr(tof, full / 1000, info['time_step']) if np.isfinite(full) else None))
         results[pair] = dict(coincidences=len(x), methods=rows)
-    with open(os.path.join(exp['out'], 'results.json'), 'w') as f:
+    stem = os.path.join(exp['out'], f'results_{cfg.model_type}_{cfg.pairs}')
+    with open(stem + '.json', 'w') as f:
         json.dump(results, f, indent=1, default=float)
     md = table(results)
-    with open(os.path.join(exp['out'], 'results.md'), 'w') as f:
+    with open(stem + '.md', 'w') as f:
         f.write(md + '\n')
     print('\n' + md)
-    plot_results(tofs, os.path.join(exp['out'], 'results.png'))
-    print(f"Saved {os.path.join(exp['out'], 'results.md')}, results.json and results.png")
+    plot_results(tofs, stem + '.png')
+    print(f'Saved {stem}.md, .json and .png')
     return results
 
 

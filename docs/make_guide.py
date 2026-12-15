@@ -70,7 +70,7 @@ S += [P('3. Quick start', 'h1'),
 python -m mltiming.synthetic example_data        # events.npy and experiment.yaml
 mltiming prepare example_data/experiment.yaml    # energy, gate, splits -> example_data/prepared/
 mltiming train example_data/experiment.yaml      # one CNN per detector (40 epochs)
-mltiming infer example_data/experiment.yaml      # the CTR table -> example_data/prepared/results.md
+mltiming infer example_data/experiment.yaml      # the CTR table -> example_data/prepared/results_CNN_regular.md
 '''),
       P('For your own measurement, work the same way: ' + M('mltiming config > experiment.yaml') + ' writes an '
         'experiment file with every setting and what it does; fill in the required keys and run the three '
@@ -83,8 +83,9 @@ mltiming infer example_data/experiment.yaml      # the CTR table -> example_data
              ['train', 'one model per detector on its own singles → ' +
               M('out/models/&lt;model_type&gt;_&lt;pairs&gt;_&lt;detector&gt;') + ', with its crop, loss and '
               'validation figures in ' + M('out/models/figures/')],
-             ['infer', 'LED, CFD and the network on each pair\'s test coincidences → ' + M('out/results.md') +
-              ', ' + M('results.json') + ', ' + M('results.png') + ', ' + M('reference.png')],
+             ['infer', 'LED, CFD and the network on each pair\'s test coincidences → ' +
+              M('out/results_&lt;model_type&gt;_&lt;pairs&gt;.md') + ', ' + M('.json') + ', ' + M('.png') + ', ' +
+              M('reference.png')],
              ['infer --data new.npy', 'times new events with the trained models and prints the CTR of every pair; ' +
               M('--output times.npz') + ' saves every detector\'s timestamps']],
             [0.25, 0.75])]
@@ -178,8 +179,9 @@ S += [P('8. train: the crop, the pairs and the network', 'h1'),
              ['Pair delays', 'as long as possible while the most-delayed copy still shows the edge up to 5 % of the '
               'maximum; drawn per pair member, in whole samples']],
             [0.22, 0.78]),
-      P('Training prints the window it measured. On the paper\'s LaBr<sub>3</sub> + PMT data at 0.2 ns it is 8 '
-        'samples before and 5 after the crossing, with delays up to 1 ns. ' + M('before_ns') + ', ' +
+      P('Training prints the window it measured as before + after samples: before the edge sample (the last sample '
+        'at or below the threshold before the crossing) and from it on. On the paper\'s LaBr<sub>3</sub> + PMT data '
+        'at 0.2 ns it is 8 + 5 samples, with delays up to 1 ns. ' + M('before_ns') + ', ' +
         M('after_ns') + ' and ' + M('max_delay_ns') + ' fix them instead.'),
       bullets(['Each model is saved as ' + M('out/models/&lt;model_type&gt;_&lt;pairs&gt;_&lt;detector&gt;') + ' (' +
                M('.pt') + ' weights, ' + M('.json') + ' metadata: crop, time step, settings). Changing ' +
@@ -215,12 +217,12 @@ S += [P('9. infer: the CTR table', 'h1'),
                'A fit is reported only if half the events lie within ± FWHM of its peak; otherwise it locked on a '
                'spike (the times sit on the sampling grid, e.g. an untrained model).',
                'A CTR marked <b>*</b> is not a timing resolution: the TOF sits on the sampling grid, or the CTR is '
-               'below a tenth of the sampling step (usually an undertrained model). ' + M('results.json') +
+               'below a tenth of the sampling step (usually an undertrained model). ' + M('.json') + ' beside the table' +
                ' says which.',
-               M('results.png') + ': the held-out TOF histogram of LED, CFD and the network, each with its fit; ' +
+               M('results_&lt;model_type&gt;_&lt;pairs&gt;.png') + ': the held-out TOF histogram of LED, CFD and the network, each with its fit; ' +
                M('reference.png') + ': the LED and CFD scans.'])]
-if os.path.exists(os.path.join(EXAMPLE, 'results.json')):
-    R = json.load(open(os.path.join(EXAMPLE, 'results.json')))
+if os.path.exists(os.path.join(EXAMPLE, 'results_CNN_regular.json')):
+    R = json.load(open(os.path.join(EXAMPLE, 'results_CNN_regular.json')))
     rows = [['Method', 'Held-out half (ps)', 'All events (ps)']]
     for pair, r in R.items():
         for m in r['methods']:
@@ -230,8 +232,8 @@ if os.path.exists(os.path.join(EXAMPLE, 'results.json')):
             'gives 333 ps):'), table(rows, [0.4, 0.3, 0.3]),
           P('Synthetic pulses all have the same shape, so the network has little to learn beyond the leading edge; '
             'real detectors are where it gains (see the paper).', 'small')]
-if os.path.exists(os.path.join(EXAMPLE, 'results.png')):
-    S += [figure(os.path.join(EXAMPLE, 'results.png'), 1.0, 'results.png of the synthetic example: the held-out TOF '
+if os.path.exists(os.path.join(EXAMPLE, 'results_CNN_regular.png')):
+    S += [figure(os.path.join(EXAMPLE, 'results_CNN_regular.png'), 1.0, 'results_CNN_regular.png of the synthetic example: the held-out TOF '
                  'histograms of LED, CFD and the network, each with its Gaussian fit.')]
 if os.path.exists(os.path.join(EXAMPLE, 'reference.png')):
     S += [figure(os.path.join(EXAMPLE, 'reference.png'), 1.0, 'reference.png of the synthetic example: the CTR '
@@ -242,7 +244,8 @@ S += [P('New data', 'h2'),
 mltiming infer experiment.yaml --data new.npy                     # the CTR of every pair
 mltiming infer experiment.yaml --data new.npy --output times.npz  # and every detector's timestamps
 '''),
-      P('The array is laid out as ' + M('data') + ', with no energy gate. Timestamps are in ns from the first sample, '
+      P('The array is laid out as ' + M('data') + ', with no energy gate; both paths are from the current directory '
+        '(' + M('data') + ' and ' + M('out') + ' in the file are from the file\'s). Timestamps are in ns from the first sample, '
         'up to a constant of each model: only differences between detectors mean anything. A pulse that never '
         'crosses the threshold gets NaN.')]
 
@@ -314,9 +317,8 @@ S += [H('13. Common problems',
               ' (where the peak is) or ' + M('gate') + '.'],
              ['… coincidences for n_train + n_val', 'Too few coincidences for the splits and a test set: lower ' +
               M('n_train') + ' and ' + M('n_val') + ', or use more events.'],
-             ['prepared for the detectors …', M('detectors') + ' changed: run ' + M('mltiming prepare') + ' again.'],
-             ['prepared at 0.2 ns, the file says time_step …', M('time_step') + ' changed: run ' +
-              M('mltiming prepare') + ' again.'],
+             ['prepared with other settings: …', 'A data key (or ' + M('threshold') + ') changed since ' +
+              M('mltiming prepare') + ', named with both values: run it again.'],
              ['Only N pre-trigger samples before the rising edges', 'A short pre-trigger: set ' +
               M('baseline_samples') + ' to the samples of baseline at the start of each record.'],
              ['this would continue the run saved at epoch …, but these differ', 'More epochs continue a '
@@ -324,7 +326,7 @@ S += [H('13. Common problems',
               M('_state.pt') + ' to train from scratch.'],
              ['The baseline before the edges … is not longer than the crop', M('pairs: A1') + ' cuts its noise '
               'segments from the baseline: record more pre-trigger, or use regular pairs.'],
-             ['A CTR marked * in results.md', 'The times sit on the sampling grid: usually too few epochs.']],
+             ['A CTR marked * in the results table', 'The times sit on the sampling grid: usually too few epochs.']],
             [0.4, 0.6]))]
 
 build(os.path.join(HERE, 'mltiming_guide.pdf'), S, 'MLTiming — usage guide', author='MLTiming')

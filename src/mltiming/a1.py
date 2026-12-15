@@ -184,7 +184,7 @@ def plot_a1(x, settings, pairs, labels, before, ts, threshold, name, path, n_pai
     a.axhspan(settings['pivot_lo'], settings['pivot_hi'], color='C2', alpha=0.3,
               label=f"Pivot range {100 * settings['pivot_lo']:.2f} - {100 * settings['pivot_hi']:.0f} %")
     a.axhline(settings['window_level'], color='C1', ls='--', lw=1,
-              label=f"Level the crop reaches {100 * settings['window_level']:.1f} %")
+              label=f"Crop end, mean over the delays {100 * settings['window_level']:.1f} %")
     a.axhline(threshold, color='gray', ls=':', lw=1, label=f'Threshold {100 * threshold:g} %')
     a.text(0.02, 0.97, f"rise {100 * settings['pivot_lo']:.2f} -> {100 * settings['window_level']:.1f} %: "
                        f"{settings['stretch_info']['median_ns']:.2f} ns, stretched by sd {100 * settings['stretch']:.2f} %"
