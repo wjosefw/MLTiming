@@ -42,7 +42,7 @@ On a CPU it takes about half a minute (40 epochs, about 15 s per detector). `inf
 
 ## Your own data
 
-One NumPy array of your digitised waveforms, `(N, M, C)`: N events, M samples, C channels, where row *i* of every channel is the same event. The pulses must be **positive and baseline-subtracted**, with their raw amplitudes (the energy is their area): flip the sign and subtract the baseline before saving the array (`np.save('run.npy', x)`); `prepare` refuses a channel whose pulses look negative or whose records do not start near zero. Then one experiment file (`mltiming config > experiment.yaml` writes one with every setting and what it does):
+One NumPy array of your digitised waveforms, `(N, M, C)`: N events, M samples, C channels, where row *i* of every channel is the same event. The pulses must be **positive and baseline-subtracted**, with their raw amplitudes (the energy is their area): flip the sign and subtract the baseline before saving the array (`np.save('run.npy', x)`); `prepare` refuses a channel whose pulses look negative or whose baseline is not at zero (its median further from zero than 3 times its noise sd), and `train` checks the same on the baseline it measures. Then one experiment file (`mltiming config > experiment.yaml` writes one with every setting and what it does):
 
 ```yaml
 data: run.npy                 # the array: .npy, or .npz with the array under the key 'data'

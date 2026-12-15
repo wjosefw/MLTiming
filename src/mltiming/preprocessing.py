@@ -153,6 +153,21 @@ def baseline_end(pulses, time_step, threshold = 0.1, baseline_samples = None):
     return end
 
 
+def check_baseline(baselines, name = 'pulses'):
+    """
+    ValueError unless the records are baseline-subtracted: the median over records of the mean of their baseline
+    segments (N, k) within NOISE_SIGMAS of its noise (the median standard deviation) of zero. A larger offset puts
+    the baseline above the level where the crop rules see a pulse leave the noise. Baselines recorded and subtracted
+    sit within ~0.2 sd of zero.
+    """
+    b = np.asarray(baselines, dtype = np.float64)
+    offset, sd = float(np.median(b.mean(axis = 1))), float(np.median(b.std(axis = 1)))
+    if abs(offset) > NOISE_SIGMAS * sd:
+        raise ValueError(f'{name}: the baseline is not at zero (median {offset:.4g}, {abs(offset) / max(sd, 1e-300):.3g} '
+                         f'times its noise sd {sd:.3g}; at most {NOISE_SIGMAS}): MLTiming expects baseline-subtracted '
+                         "pulses. Subtract each record's baseline first.")
+
+
 def baseline_noise(pulses, time_step, threshold = 0.1, baseline_samples = None):
     """
     Baseline noise of max-normalised pulses (N, M): the median over pulses of the standard deviation

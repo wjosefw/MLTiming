@@ -101,7 +101,8 @@ def test_only_positive_baseline_subtracted_pulses(coincidences, tmp_path):
     """Negative pulses, or records with an offset (raw ADC counts), are refused with what to do."""
     _, x = coincidences
     for name, bad, match in (('neg', x * np.array([1, -1], np.float32), 'channel 1: the pulses look negative'),
-                             ('adc', (14000 - 3000 * x).astype(np.uint16), 'channel 0: the records do not start near zero')):
+                             ('adc', (14000 - 3000 * x).astype(np.uint16), 'channel 0 \\(first 10 samples\\): the baseline is not at zero'),
+                             ('offset', x + np.float32(0.02), 'channel 0 \\(first 10 samples\\): the baseline is not at zero')):
         np.save(tmp_path / f'{name}.npy', bad)
         cfg, ev = P.load_dataset(write_yaml(tmp_path, data=f'{name}.npy', out='out', time_step=0.2, detectors={'ch0': 0, 'ch1': 1}))
         with pytest.raises(ValueError, match=match):

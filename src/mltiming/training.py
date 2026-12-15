@@ -23,7 +23,7 @@ from .config import Config, check_components, require_time_step
 from .data import check_pulses
 from .models import build_model, count_parameters, model_type
 from .pairs import pair_type
-from .preprocessing import apply_normalization, crop_pulses, model_features, moments, normalize, threshold_crossing, window_from_singles
+from .preprocessing import apply_normalization, baseline_end, check_baseline, crop_pulses, model_features, moments, normalize, threshold_crossing, window_from_singles
 
 
 def set_seed(seed):
@@ -324,13 +324,17 @@ def test_timer(model, metadata, test_pulses, every, epochs, device, scored = Non
 # The steps of train_model
 # ----------------------------------------------------------------------------------------------------------------------
 def check_training_pulses(train_pulses, val_pulses, cfg, name = 'model'):
-    """The training and validation pulses (N, M), positive and max-normalised (data.check_pulses), without the pulses
-    that never cross the threshold (ValueError if fewer than MIN_CROSSING of them cross). Returns (train_pulses,
-    val_pulses)."""
+    """The training and validation pulses (N, M), positive, max-normalised (data.check_pulses) and baseline-subtracted
+    (preprocessing.check_baseline, on the baseline region of preprocessing.baseline_end), without the pulses that never
+    cross the threshold (ValueError if fewer than MIN_CROSSING of them cross). Returns (train_pulses, val_pulses)."""
     out = []
     for split, x in (('training', train_pulses), ('validation', val_pulses)):
         check_pulses(x, f'{name} ({split})')
-        out.append(_crossing(np.asarray(x), cfg.threshold, f'{name} ({split})'))
+        x = _crossing(np.asarray(x), cfg.threshold, f'{name} ({split})')
+        first = np.asarray(x[:2000], np.float64)
+        check_baseline(first[:, :baseline_end(first, cfg.time_step, cfg.threshold, cfg.baseline_samples)],
+                       f'{name} ({split})')
+        out.append(x)
     return tuple(out)
 
 

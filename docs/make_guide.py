@@ -97,7 +97,8 @@ S += [P('4. Your data', 'h1'),
         ' with the array under ' + M("'data'") + '.'),
       bullets(['<b>Positive and baseline-subtracted</b>, with their raw amplitudes (the energy is their area): flip '
                'the sign and subtract each record\'s baseline before saving. ' + M('prepare') + ' refuses a channel '
-               'whose pulses look negative or whose records do not start near zero.',
+               'whose pulses look negative or whose baseline is not at zero (its median further from zero than 3 '
+               'times its noise sd); ' + M('train') + ' checks the same on the baseline it measures.',
                '<b>Baseline at the start of each record.</b> The noise is measured on the first 40 ns, ending 8 ns '
                'before the edge (at least 10 samples). With a shorter pre-trigger, set ' + M('baseline_samples') +
                '.',
@@ -311,7 +312,7 @@ S += [H('13. Common problems',
              ['`pairs` / `detectors` is required', 'Add ' + M('pairs') + ' (regular or A1) and ' + M('detectors') +
               ' (the channels, section 6) to the experiment file.'],
              ['unknown config key(s): …', 'A misspelt key; the message names it and lists the known ones.'],
-             ['the pulses look negative / the records do not start near zero', 'Flip the sign, subtract each '
+             ['the pulses look negative / the baseline is not at zero', 'Flip the sign, subtract each '
               'record\'s baseline, and save the array again.'],
              ['no clear peak in the spectrum', 'Look at ' + M('energy.png') + ' and set ' + M('photopeak_search') +
               ' (where the peak is) or ' + M('gate') + '.'],

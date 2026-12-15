@@ -5,8 +5,8 @@
 
 Steps:
   1. events    an (N, M, C) array of events x samples x channels: .npy (memory-mapped) or .npz (key 'data'), with
-               positive, baseline-subtracted pulses (ValueError if a detector's channel looks negative, or its records
-               do not start near zero: flip the sign and subtract the baseline first).
+               positive, baseline-subtracted pulses (ValueError if a detector's channel looks negative, or its baseline
+               is not at zero within 3 noise sd: flip the sign and subtract the baseline first).
   2. energy    the trapezoidal area of the whole record, in data units x samples (not x ns): the units of `gate`
                and `photopeak_search`, and of energy.png.
   3. gate      per detector [lo, hi] in that energy, from the YAML; else measured: the 511 keV photopeak, fitted as a
@@ -46,7 +46,7 @@ import numpy as np
 
 from .config import load_experiment
 from .data import detector_channels, open_events
-from .preprocessing import normalize_by_max, threshold_crossing
+from .preprocessing import check_baseline, normalize_by_max, threshold_crossing
 
 GATE_FWHM = 1.0                   # measured gate width in photopeak FWHM (the past follow-up datasets: 1)
 SPECTRUM_BINS = 400               # energy histogram bins
@@ -174,13 +174,10 @@ def load_dataset(path):
 # ----------------------------------------------------------------------------------------------------------------------
 # Preparation
 # ----------------------------------------------------------------------------------------------------------------------
-BASELINE_TOLERANCE = 0.05   # records must start within this fraction of the pulse maximum of zero
-
-
 def check_input(x, chans, n=2000, baseline_samples=None):
-    """ValueError unless the channels `chans` of events x hold positive, baseline-subtracted pulses (median over the
-    first n events: the maximum above minus the minimum, and the first 10 samples, or baseline_samples, within
-    BASELINE_TOLERANCE of the maximum around zero)."""
+    """ValueError unless the channels `chans` of events x hold positive, baseline-subtracted pulses (over the first n
+    events: the median maximum above minus the median minimum, and the first 10 samples, or baseline_samples, at zero
+    by preprocessing.check_baseline)."""
     missing = [c for c in chans if not 0 <= c < x.shape[2]]
     if missing:
         raise ValueError(f"channel{'s' * (len(missing) > 1)} {', '.join(map(str, missing))} of the detectors: the data "
@@ -189,11 +186,8 @@ def check_input(x, chans, n=2000, baseline_samples=None):
     nb = min(10, baseline_samples or 10)
     for c in chans:
         p = first[:, :, c]
-        peak, low, lead = np.median(p.max(1)), np.median(p.min(1)), np.median(p[:, :nb])
-        if abs(lead) > BASELINE_TOLERANCE * max(abs(peak), abs(low)):
-            raise ValueError(f'channel {c}: the records do not start near zero (median of the first {nb} samples '
-                             f'{lead:.4g}, pulse maximum {peak:.4g}): MLTiming expects baseline-subtracted pulses. '
-                             'Subtract each record\'s baseline first.')
+        check_baseline(p[:, :nb], f'channel {c} (first {nb} samples)')
+        peak, low = np.median(p.max(1)), np.median(p.min(1))
         if -low > peak:
             raise ValueError(f'channel {c}: the pulses look negative (median minimum {low:.4g}, maximum {peak:.4g}): '
                              'MLTiming expects positive pulses. Flip their sign first.')

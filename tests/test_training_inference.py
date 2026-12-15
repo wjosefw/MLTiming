@@ -211,3 +211,10 @@ def test_kan_inputs_must_match_the_moments():
     with pytest.raises(ValueError, match = 'kan_architecture starts with 4'):
         train_model(make_pulses(100), make_pulses(50, seed = 1),
                     Config(time_step = 0.2, epochs = 1, model_type = 'KAN', kan_architecture = [4, 5, 1, 1]))
+
+
+@pytest.mark.parametrize('offset', [0.02, 0.05])
+def test_an_offset_baseline_is_refused(offset):
+    """A baseline a few noise sd off zero would break the crop rules (a wrong window, or NaN): refused, saying why."""
+    with pytest.raises(ValueError, match = 'the baseline is not at zero'):
+        train_model(make_pulses(300) + offset, make_pulses(100, seed = 1), Config(time_step = 0.2, epochs = 1))
