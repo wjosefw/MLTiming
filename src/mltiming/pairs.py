@@ -4,11 +4,11 @@ A pair generator is a subclass of Pairs registered under a name, the config's `p
 model with the crop and the delays, lets it measure what it needs on the training pulses (`fit`), and draws the
 training and validation pairs (`draw`): once, or again every epoch if the generator sets `redraw`.
 
-The package's generators:
+The package's generators (both virtual pairs: made from one detector's singles alone):
 
-  virtual  each pulse paired with itself: two copies, each delayed by its own random whole number of samples
+  regular  each pulse paired with itself: two copies, each delayed by its own random whole number of samples
            (preprocessing.make_pairs)
-  a1       virtual pairs whose members also get their own rise-time stretch and their own baseline noise, redrawn
+  A1       regular pairs whose members also get their own rise-time stretch and their own baseline noise, redrawn
            every epoch, every setting measured on the training singles (mltiming.a1)
 
 Others are added with `register_pairs` (a subclass with its own `name`), from Python or a config's `plugins`, and
@@ -84,9 +84,9 @@ class Pairs:
 
 
 @register_pairs
-class VirtualPairs(Pairs):
+class RegularPairs(Pairs):
     """Each pulse paired with itself: two copies, each delayed by its own random whole number of samples."""
-    name = 'virtual'
+    name = 'regular'
 
 
 @register_pairs
@@ -94,7 +94,7 @@ class A1Pairs(Pairs):
     """A1 pairs (mltiming.a1): fit measures the A1 settings on the training pulses; every training draw is a fresh A1
     draw (torch's global random state, seeded by train_model), the validation pairs one draw of their own (seed + 1).
     The noise segments come from each split's own pulses."""
-    name = 'a1'
+    name = 'A1'
     redraw = True
 
     def fit(self, train_pulses):

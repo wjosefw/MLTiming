@@ -49,7 +49,7 @@ data: run.npy                 # the array: .npy, or .npz with the array under th
 out: prepared                 # where everything goes
 time_step: 0.2                # sampling step, ns
 detectors: {A: 0, B: 1}       # the channel of each detector
-pairs: virtual                # virtual (each pulse paired with itself) or a1 (see Virtual or A1 pairs)
+pairs: regular                # regular (each pulse paired with itself) or A1 (see Regular or A1 pairs)
 n_train: 15000                # training singles per detector (default 15000)
 n_val: 5000                   # validation singles per detector (default 5000)
 epochs: 500                   # any training setting
@@ -72,7 +72,7 @@ Every setting is checked before a command does any work. The data keys, all opti
 | Key | What it is |
 |---|---|
 | `data`, `out`, `time_step` | required: the array, the output folder (both relative to the experiment file), the sampling step (ns) |
-| `pairs` | required: `virtual` (each pulse paired with itself: two copies, each delayed at random) or `a1` (each copy also with its own rise-time stretch and baseline noise); see [Virtual or A1 pairs](#virtual-or-a1-pairs). Or a pair generator a plugin registers ([below](#adding-a-model-type-or-a-way-of-making-pairs)) |
+| `pairs` | required: `regular` (each pulse paired with itself: two copies, each delayed at random) or `A1` (each copy also with its own rise-time stretch and baseline noise); see [Regular or A1 pairs](#regular-or-a1-pairs). Or a pair generator a plugin registers ([below](#adding-a-model-type-or-a-way-of-making-pairs)) |
 | `detectors` | required: `{name: channel}`, the channel of each detector |
 | `n_train`, `n_val` | training and validation singles per detector (15000, 5000) |
 | `n_events` | use only the first events of the array (default all) |
@@ -117,7 +117,7 @@ offset, fit = coincidence_resolution(tof)
 print(f'CTR {1000 * fit.fwhm:.1f} ps')
 ```
 
-The [usage guide](docs/mltiming_guide.pdf) (PDF) covers every command, setting and common error. The [quickstart notebook](notebooks/quickstart.ipynb) goes through the same steps on synthetic coincidences, with plots of the crop and the virtual pairs, and compares MLTiming with leading-edge (LED) and constant-fraction (CFD) discrimination on the same test events.
+The [usage guide](docs/mltiming_guide.pdf) (PDF) covers every command, setting and common error. The [quickstart notebook](notebooks/quickstart.ipynb) goes through the same steps on synthetic coincidences, with plots of the crop and the pairs, and compares MLTiming with leading-edge (LED) and constant-fraction (CFD) discrimination on the same test events.
 
 ### One model per detector, or one shared model
 
@@ -130,19 +130,19 @@ Since training uses singles only, one model can also learn from the pulses of se
 
 The two are the same within the fit errors (one seed), and the shared model takes one training run for both detectors.
 
-### Virtual or A1 pairs
+### Regular or A1 pairs
 
-Both are chosen with `pairs` in the experiment file, on the same prepared data, and both train with the same settings (`epochs`, `patience`, ...); their models are kept side by side (`CNN_virtual_A`, `CNN_a1_A`).
+Both are virtual pairs, made from each detector's own singles. Either is chosen with `pairs` in the experiment file, on the same prepared data, and both train with the same settings (`epochs`, `patience`, ...); their models are kept side by side (`CNN_regular_A`, `CNN_A1_A`).
 
-- **`virtual`** (the paper's): each pulse and itself, each copy delayed by its own random whole number of samples. Both copies carry the same noise, so it cancels in the difference of the two outputs: the loss cannot see the noise a network amplifies. Trained long, the CTR can reach its best and then turn back up while the loss keeps falling, so the validation loss does not show where to stop.
-- **`a1`**: virtual pairs whose two members each also get their own rise-time stretch, about a random pivot on the foot of the edge (below it the pulse is untouched, so the label stays exact there), and their own segment of real baseline noise, cut from the detector's records; new pairs every epoch. Reading the foot then costs noise jitter and reading higher costs stretch error, as in a real coincidence, and amplifying noise costs loss. Every setting is measured on the detector's own training pulses and stored in the checkpoint (`a1` block): the pivot range (3 baseline standard deviations to 5 % of the maximum), the stretch (the spread of the rise time over the part of the edge the crop sees) and the noise. It needs more baseline before the pulses than the crop is long. On the data tried so far its validation loss follows the CTR, so `patience` is a stopping rule for it.
+- **`regular`** (the paper's): each pulse and itself, each copy delayed by its own random whole number of samples. Both copies carry the same noise, so it cancels in the difference of the two outputs: the loss cannot see the noise a network amplifies. Trained long, the CTR can reach its best and then turn back up while the loss keeps falling, so the validation loss does not show where to stop.
+- **`A1`**: regular pairs whose two members each also get their own rise-time stretch, about a random pivot on the foot of the edge (below it the pulse is untouched, so the label stays exact there), and their own segment of real baseline noise, cut from the detector's records; new pairs every epoch. Reading the foot then costs noise jitter and reading higher costs stretch error, as in a real coincidence, and amplifying noise costs loss. Every setting is measured on the detector's own training pulses and stored in the checkpoint (`a1` block): the pivot range (3 baseline standard deviations to 5 % of the maximum), the stretch (the spread of the rise time over the part of the edge the crop sees) and the noise. It needs more baseline before the pulses than the crop is long. On the data tried so far its validation loss follows the CTR, so `patience` is a stopping rule for it.
 
 ### Adding a model type or a way of making pairs
 
 Both are plug-ins, added without touching the package, in a Python file listed under `plugins` in the experiment file (paths relative to that file; module names work too):
 
 - **A model type:** subclass `mltiming.models.ModelType`, give it a `name`, say what it reads (`features = 'crop'`, the cropped waveform, or `'moments'`), declare its own `settings` with their defaults, implement `build(metadata)` (the torch module), and register it with `mltiming.models.register_model`.
-- **Training pairs:** subclass `mltiming.pairs.Pairs` (or `VirtualPairs`), give it a `name`, implement `draw` (and `fit` if it measures something on the training pulses; `redraw = True` draws new training pairs every epoch), declare its `settings`, and register it with `mltiming.pairs.register_pairs`. For `train` to continue a run exactly, draw from numpy's or torch's global random state (or from generators `fit` makes again from the seed).
+- **Training pairs:** subclass `mltiming.pairs.Pairs` (or `RegularPairs`), give it a `name`, implement `draw` (and `fit` if it measures something on the training pulses; `redraw = True` draws new training pairs every epoch), declare its `settings`, and register it with `mltiming.pairs.register_pairs`. For `train` to continue a run exactly, draw from numpy's or torch's global random state (or from generators `fit` makes again from the seed).
 
 ```yaml
 plugins: [linear.py]
@@ -156,7 +156,7 @@ The names are then accepted as `model_type` and `pairs`, their settings as confi
 
 | Path | Contents |
 |---|---|
-| [src/mltiming/](src/mltiming/) | the package: `preprocessing` (normalisation, crop, virtual pairs), `pairs` (the pair generators), `a1` (A1 pairs), `models` (the networks and model types), `training`, `inference`, `analysis` (Gaussian fits, CTR), `traditional` (LED, CFD), `data` (loading, detectors), `config` (the experiment file, plugins), `default.yaml` (every setting at its default), `prepare` (raw waveforms to singles and coincidences), `experiment` (`train` and `infer` on an experiment file), `reference` (LED / CFD), `cli`, `synthetic` (example data) |
+| [src/mltiming/](src/mltiming/) | the package: `preprocessing` (normalisation, crop, regular pairs), `pairs` (the pair generators), `a1` (A1 pairs), `models` (the networks and model types), `training`, `inference`, `analysis` (Gaussian fits, CTR), `traditional` (LED, CFD), `data` (loading, detectors), `config` (the experiment file, plugins), `default.yaml` (every setting at its default), `prepare` (raw waveforms to singles and coincidences), `experiment` (`train` and `infer` on an experiment file), `reference` (LED / CFD), `cli`, `synthetic` (example data) |
 | [notebooks/](notebooks/) | `quickstart`: training, timing and the LED / CFD comparison on synthetic data |
 | [tests/](tests/) | `pytest`, on synthetic pulses |
 | [docs/](docs/) | [mltiming_guide.pdf](docs/mltiming_guide.pdf), the usage guide (built by `make_guide.py`); figures |

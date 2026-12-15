@@ -35,7 +35,7 @@ def coincidences(tmp_path):
 
 
 def write_yaml(tmp_path, **keys):
-    keys.setdefault('pairs', 'virtual')
+    keys.setdefault('pairs', 'regular')
     path = tmp_path / 'dataset.yaml'
     path.write_text('\n'.join(f'{k}: {json.dumps(v)}' for k, v in keys.items()) + '\n')
     return str(path)

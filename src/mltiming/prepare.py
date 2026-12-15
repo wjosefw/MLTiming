@@ -240,7 +240,7 @@ def prepare(cfg, x, figure=True):
         return p[ok], int((~ok).sum())
 
     info = dict(data=cfg['data'], events=n, samples=int(x.shape[1]), time_step=cfg['time_step'],
-                pairs=cfg.get('pairs', 'virtual'), detectors=dets,
+                pairs=cfg.get('pairs'), detectors=dets,
                 gate={d: list(g) for d, g in gates.items()},
                 gate_source={d: 'given' if d in given else
                              f"measured: photopeak +- {cfg['gate_fwhm']:g} FWHM / 2" for d in dets},

@@ -102,7 +102,7 @@ def crop_pulses(pulses, threshold = 0.1, before = 8, after = 5, anchor = 0.5):
 
 def make_pairs(pulses, edges, before, after, time_step, max_delay = 1.0):
     """
-    Virtual training pairs, cut from the full waveforms: each pulse and itself, each member delayed by its own random
+    Regular training pairs, cut from the full waveforms: each pulse and itself, each member delayed by its own random
     whole number of samples (uniform in 0..max_delay ns, rounded to the sampling grid).
 
     Both members are cut with the crop of `crop_pulses` (`before` samples before the pulse's edge sample, `after` from
@@ -124,7 +124,7 @@ def make_pairs(pulses, edges, before, after, time_step, max_delay = 1.0):
     labels = ((shifts[:, 0] - shifts[:, 1]) * time_step).astype(np.float32)
     return pairs, labels
 
-# Window rules: the crop and the virtual-pair delays measured on each detector's own training singles.
+# Window rules: the crop and the pair delays measured on each detector's own training singles.
 NOISE_SIGMAS = 3          # a pulse "leaves the noise" where its edge reaches this many baseline sd
 BASELINE_SAMPLES = 4      # crop start: the median pulse keeps this many baseline samples before that point
 CROP_END_LEVEL = 0.30     # crop end: the median undelayed crop ends nearest this fraction of the maximum
@@ -165,7 +165,7 @@ def baseline_noise(pulses, time_step, threshold = 0.1, baseline_samples = None):
 
 def window_from_singles(pulses, time_step, threshold = 0.1, n_max = 20000, baseline_samples = None):
     """
-    Crop and virtual-pair delays for one detector, from its max-normalised training pulses (N, M):
+    Crop and pair delays for one detector, from its max-normalised training pulses (N, M):
 
     - the pulse leaves the noise at NOISE_SIGMAS baseline sd (baseline_noise, on baseline_samples if given);
     - before: the median pulse keeps BASELINE_SAMPLES baseline samples before that point;

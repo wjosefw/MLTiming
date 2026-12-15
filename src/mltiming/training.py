@@ -1,6 +1,6 @@
 """Pairwise training on singles: a model is trained so that the difference of its outputs on the two
-members of a pair matches their known time difference. A virtual pair is two delayed copies of one
-pulse.
+members of a pair matches their known time difference. A pair is two delayed copies of one pulse (a virtual pair,
+mltiming.pairs).
 
 Training runs for config.epochs, or, with config.patience, stops earlier once the validation loss has not reached a new
 minimum for that many epochs; the checkpoint then holds the weights of the epoch with the lowest validation loss.

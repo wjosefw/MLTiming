@@ -9,7 +9,7 @@ from mltiming.cli import main
 from test_prepare import spectrum, write_yaml
 from test_reference import SIGMA, TS, pulses
 
-BASE = dict(data='run.npy', out='out', time_step=0.2, pairs='virtual', detectors={'ch0': 0, 'ch1': 1}, n_train=600,
+BASE = dict(data='run.npy', out='out', time_step=0.2, pairs='regular', detectors={'ch0': 0, 'ch1': 1}, n_train=600,
             n_val=150, epochs=2)
 
 
@@ -32,21 +32,21 @@ def test_prepare_train_infer(tmp_path, capsys):
     run(['prepare', path], ['train', path], ['infer', path])
     out = tmp_path / 'out'
     res = json.load(open(out / 'results.json'))['ch0 - ch1']
-    assert [r['method'] for r in res['methods']] == ['LED', 'CFD', 'CNN, virtual pairs']
+    assert [r['method'] for r in res['methods']] == ['LED', 'CFD', 'CNN, regular pairs']
     for d in ('ch0', 'ch1'):                              # each detector's own model settings
-        meta = json.load(open(out / 'models' / f'CNN_virtual_{d}.json'))
+        meta = json.load(open(out / 'models' / f'CNN_regular_{d}.json'))
         assert f"{d}: 2 epochs, window {meta['before_samples']} + {meta['after_samples']} samples" in res['methods'][2]['setting']
     assert res['methods'][0]['ctr_held_out'] == pytest.approx(333, rel=0.15)      # LED
     assert res['methods'][1]['ctr_held_out'] == pytest.approx(333, rel=0.15)      # CFD
     assert {'results.md', 'reference.json', 'reference.png', 'test_ch0_ch1.npz'} <= set(os.listdir(out))
 
     # another model type: trained beside the first; infer times the one the file names
-    ckpt = out / 'models' / 'CNN_virtual_ch0.pt'
+    ckpt = out / 'models' / 'CNN_regular_ch0.pt'
     stamp = ckpt.stat().st_mtime_ns
     path = write_yaml(tmp_path, **BASE, model_type='MLP')
     run(['train', path], ['infer', path])
-    assert ckpt.stat().st_mtime_ns == stamp and (out / 'models' / 'MLP_virtual_ch1.pt').exists()
-    assert json.load(open(out / 'results.json'))['ch0 - ch1']['methods'][2]['method'] == 'MLP, virtual pairs'
+    assert ckpt.stat().st_mtime_ns == stamp and (out / 'models' / 'MLP_regular_ch1.pt').exists()
+    assert json.load(open(out / 'results.json'))['ch0 - ch1']['methods'][2]['method'] == 'MLP, regular pairs'
 
     # new data: every detector timed, the CTR printed; files only with --output
     capsys.readouterr()
@@ -89,7 +89,7 @@ def test_commands_in_order(tmp_path):
         main(['train', write_yaml(tmp_path, **{**BASE, 'detectors': {'B': 1, 'A': 0}})])
     with pytest.raises(SystemExit, match='`detectors` is required'):
         main(['prepare', write_yaml(tmp_path, **{**BASE, 'detectors': None})])
-    with pytest.raises(SystemExit, match='`pairs` is required: virtual'):
+    with pytest.raises(SystemExit, match='`pairs` is required: regular'):
         main(['prepare', write_yaml(tmp_path, **{**BASE, 'pairs': None})])
     with pytest.raises(SystemExit, match='--output goes with --data'):
         main(['infer', path, '--output', 'x.npz'])
@@ -104,7 +104,7 @@ def test_every_detector_pair(tmp_path):
     info = json.load(open(tmp_path / 'out' / 'info.json'))
     assert list(res) == ['ch0 - ch1', 'ch0 - ch2', 'ch1 - ch2']
     for pair, r in res.items():
-        assert [m['method'] for m in r['methods']] == ['LED', 'CFD', 'CNN, virtual pairs']
+        assert [m['method'] for m in r['methods']] == ['LED', 'CFD', 'CNN, regular pairs']
         assert r['coincidences'] == info['test'][pair]['n']
         assert r['methods'][0]['ctr_held_out'] == pytest.approx(333, rel=0.2)      # LED (CFD: no CTR on one pair)
     md = open(tmp_path / 'out' / 'results.md').read()
@@ -118,23 +118,23 @@ def test_ctr_every_epoch(tmp_path):
     path = write_yaml(tmp_path, **{**BASE, 'epochs': 5})
     run(['prepare', path], ['train', path])
     models = tmp_path / 'out' / 'models'
-    plain = (models / 'CNN_virtual_ch0.pt').read_bytes()
+    plain = (models / 'CNN_regular_ch0.pt').read_bytes()
     path = write_yaml(tmp_path, **{**BASE, 'epochs': 5, 'ctr_every': 2})
     run(['train', path], ['infer', path])
-    assert (models / 'CNN_virtual_ch0.pt').read_bytes() == plain                  # same training
-    t = np.load(models / 'CNN_virtual_ch0_test_times.npz')
+    assert (models / 'CNN_regular_ch0.pt').read_bytes() == plain                  # same training
+    t = np.load(models / 'CNN_regular_ch0_test_times.npz')
     n = json.load(open(tmp_path / 'out' / 'info.json'))['test']['ch0 - ch1']['n']
     assert t['epochs'].tolist() == [2, 4, 5] and t['ch0 - ch1'].shape == (3, n // 2)
-    curve = json.load(open(models / 'CNN_virtual_ctr_epochs.json'))['ch0 - ch1']
+    curve = json.load(open(models / 'CNN_regular_ctr_epochs.json'))['ch0 - ch1']
     res = json.load(open(tmp_path / 'out' / 'results.json'))['ch0 - ch1']['methods'][2]
     assert curve['epochs'] == [2, 4, 5] and curve['ctr'][-1] == pytest.approx(res['ctr_held_out'], abs=0.05)
-    assert (models / 'figures' / 'CNN_virtual_ctr_epochs.png').exists()
+    assert (models / 'figures' / 'CNN_regular_ctr_epochs.png').exists()
     path = write_yaml(tmp_path, **{**BASE, 'epochs': 7, 'ctr_every': 2})          # more epochs: the run continues
     run(['train', path])
-    assert np.load(models / 'CNN_virtual_ch0_test_times.npz')['epochs'].tolist() == [2, 4, 5, 6, 7]
-    assert json.load(open(models / 'CNN_virtual_ctr_epochs.json'))['ch0 - ch1']['epochs'] == [2, 4, 5, 6, 7]
+    assert np.load(models / 'CNN_regular_ch0_test_times.npz')['epochs'].tolist() == [2, 4, 5, 6, 7]
+    assert json.load(open(models / 'CNN_regular_ctr_epochs.json'))['ch0 - ch1']['epochs'] == [2, 4, 5, 6, 7]
     run(['train', write_yaml(tmp_path, **{**BASE, 'epochs': 5})])                 # trained again without: no stale times
-    assert not (models / 'CNN_virtual_ch0_test_times.npz').exists()
+    assert not (models / 'CNN_regular_ch0_test_times.npz').exists()
 
     np.save(tmp_path / 'run.npy', np.load(tmp_path / 'run.npy')[:, :, :1])
     path = write_yaml(tmp_path, **{**BASE, 'epochs': 5, 'ctr_every': 2, 'out': 'one', 'detectors': {'ch0': 0}})
@@ -163,12 +163,12 @@ def test_a_plugin_model_type(tmp_path):
     path = write_yaml(tmp_path, **BASE, model_type='LINEAR', bias=False, plugins=['linear.py'])
     try:
         run(['prepare', path], ['train', path])
-        meta = json.load(open(tmp_path / 'out' / 'models' / 'LINEAR_virtual_ch0.json'))
+        meta = json.load(open(tmp_path / 'out' / 'models' / 'LINEAR_regular_ch0.json'))
         assert meta['bias'] is False and meta['plugins'] == ['../../linear.py']      # relative to the checkpoint
         MODELS.pop('LINEAR')
         C._LOADED.clear()                       # as in a new session: the checkpoint names its plugin
         main(['infer', path])
-        assert 'LINEAR, virtual pairs' in open(tmp_path / 'out' / 'results.md').read()
+        assert 'LINEAR, regular pairs' in open(tmp_path / 'out' / 'results.md').read()
     finally:
         MODELS.pop('LINEAR', None)
 
@@ -179,7 +179,7 @@ def test_config_prints_an_experiment_file(tmp_path, capsys):
     path = tmp_path / 'experiment.yaml'
     text = capsys.readouterr().out
     assert '\npairs: null ' in text and 'required' in text.split('\npairs:')[1].split('\n')[0]
-    path.write_text(text.replace('\npairs: null ', '\npairs: virtual '))     # the one choice the template leaves open
+    path.write_text(text.replace('\npairs: null ', '\npairs: regular '))     # the one choice the template leaves open
     cfg = load_config(str(path))
     defaults = Config()
     assert all(getattr(cfg, k) == getattr(defaults, k) for k in ('pairs', 'threshold', 'model_type', 'epochs',

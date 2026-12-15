@@ -12,8 +12,8 @@ out: prepared             # required: where everything is written (relative to t
 time_step: null           # required: sampling step of the data (ns)
 detectors: null           # required: the channel of each detector, {name: channel}, e.g. {A: 0, B: 1}
 pairs: null               # required: how the training pairs are made
-                          #   virtual  each pulse paired with itself, each copy delayed at random (the paper's)
-                          #   a1       virtual pairs whose members also get their own rise-time stretch and their own
+                          #   regular  each pulse paired with itself, each copy delayed at random (the paper's)
+                          #   A1       regular pairs whose members also get their own rise-time stretch and their own
                           #            baseline noise, redrawn every epoch, measured on each detector's singles; needs
                           #            more baseline before the pulses than the crop is long
                           # (or a pair generator a plugin registers). Changing it needs no new `mltiming prepare`.

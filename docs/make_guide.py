@@ -40,7 +40,7 @@ S += [P('1. What it does', 'h1'),
                '<b>Three commands</b>: ' + M('prepare') + ' (the data → each detector\'s training singles and each '
                'pair\'s test coincidences), ' + M('train') + ' (one model per detector), ' + M('infer') +
                ' (the CTR of LED, CFD and the network).',
-               '<b>Virtual or A1 pairs.</b> The copy is the pulse itself (virtual, the paper\'s), or each copy '
+               '<b>Regular or A1 pairs.</b> The copy is the pulse itself (regular, the paper\'s), or each copy '
                'also gets its own rise-time stretch and baseline noise (A1, section 10).',
                '<b>Four networks</b>: a CNN and an MLP on the cropped waveform (' + M('CNN') + ', ' + M('MLPWAVE') +
                '), an MLP and a KAN on its moments (' + M('MLP') + ', ' + M('KAN') + '). More can be added as '
@@ -113,7 +113,7 @@ data: run.npy                 # the array (N, M, C)
 out: prepared                 # where everything is written
 time_step: 0.2                # sampling step, ns
 detectors: {A: 0, B: 1}       # the channel of each detector
-pairs: virtual                # virtual or a1: how the training pairs are made
+pairs: regular                # regular or A1: how the training pairs are made
 
 n_train: 15000                # training singles per detector
 n_val: 5000                   # validation singles per detector
@@ -242,14 +242,15 @@ mltiming infer experiment.yaml --data new.npy --output times.npz  # and every de
         'crosses the threshold gets NaN.')]
 
 # ----------------------------------------------------------------------------------------------------------------
-S += [P('10. Virtual or A1 pairs', 'h1'),
-      P('Both are chosen with ' + M('pairs') + ', on the same prepared data and with the same training settings; '
-        'their models are kept side by side (' + M('CNN_virtual_A') + ', ' + M('CNN_a1_A') + ').'),
+S += [P('10. Regular or A1 pairs', 'h1'),
+      P('Both are virtual pairs, made from each detector\'s own singles, chosen with ' + M('pairs') + ', on the same '
+        'prepared data and with the same training settings; '
+        'their models are kept side by side (' + M('CNN_regular_A') + ', ' + M('CNN_A1_A') + ').'),
       table([['pairs', 'Each pair member', 'The loss'],
-             ['virtual', 'the pulse itself, delayed by a random whole number of samples', 'cannot see noise the '
+             ['regular', 'the pulse itself, delayed by a random whole number of samples', 'cannot see noise the '
               'network amplifies (both members carry the same noise); trained long, the CTR can turn back up while '
               'the loss keeps falling'],
-             ['a1', 'also its own rise-time stretch about a random pivot on the foot (the label stays exact below '
+             ['A1', 'also its own rise-time stretch about a random pivot on the foot (the label stays exact below '
               'it) and its own segment of real baseline noise; new pairs every epoch', 'charges noise jitter on the '
               'foot and stretch error higher up, as a real coincidence does; on the data tried so far the '
               'validation loss follows the CTR, so ' + M('patience') + ' is a stopping rule']],
@@ -316,7 +317,7 @@ S += [P('13. Running times', 'h1'),
 
 S += [H('14. Common problems',
       table([['Message or symptom', 'Cause and fix'],
-             ['`pairs` / `detectors` is required', 'Add ' + M('pairs') + ' (virtual or a1) and ' + M('detectors') +
+             ['`pairs` / `detectors` is required', 'Add ' + M('pairs') + ' (regular or A1) and ' + M('detectors') +
               ' (the channels, section 6) to the experiment file.'],
              ['unknown config key(s): …', 'A misspelt key; the message names it and lists the known ones.'],
              ['the pulses look negative / the records do not start near zero', 'Flip the sign, subtract each '
@@ -333,8 +334,8 @@ S += [H('14. Common problems',
              ['this would continue the run saved at epoch …, but these differ', 'More epochs continue a '
               'saved run (so does more patience), which needs the other settings and data unchanged: set them back, or delete the named ' +
               M('_state.pt') + ' to train from scratch.'],
-             ['The baseline before the edges … is not longer than the crop', M('pairs: a1') + ' cuts its noise '
-              'segments from the baseline: record more pre-trigger, or use virtual pairs.'],
+             ['The baseline before the edges … is not longer than the crop', M('pairs: A1') + ' cuts its noise '
+              'segments from the baseline: record more pre-trigger, or use regular pairs.'],
              ['A CTR marked * in results.md', 'The times sit on the sampling grid: usually too few epochs.']],
             [0.4, 0.6]))]
 

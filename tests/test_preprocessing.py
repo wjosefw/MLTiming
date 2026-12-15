@@ -42,8 +42,8 @@ def test_crop_rejects_pulses_without_crossing():
         crop_pulses(-np.stack([ramp(), ramp()]), threshold = 0.1)
 
 
-def test_virtual_pairs_are_delayed_copies(pulses):
-    """A pulse paired with itself (virtual pairs)."""
+def test_regular_pairs_are_delayed_copies(pulses):
+    """A pulse paired with itself (regular pairs)."""
     np.random.seed(0)
     _, edge = crop_pulses(pulses, 0.1, 8, 5)
     pairs, labels = make_pairs(pulses, edge, 8, 5, time_step = 0.2, max_delay = 1.0)

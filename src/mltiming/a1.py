@@ -1,15 +1,15 @@
-"""A1 pairs: virtual pairs whose two members each get their own rise-time stretch and their own real baseline noise,
-so the pair loss charges what a real coincidence charges (pairs.A1Pairs, `pairs: a1`).
+"""A1 pairs: regular pairs whose two members each get their own rise-time stretch and their own real baseline noise,
+so the pair loss charges what a real coincidence charges (pairs.A1Pairs, `pairs: A1`).
 
 A pair is two members made from one training pulse, redrawn every epoch. Each member
-  - is delayed by its own random whole number of samples, uniform in 0 .. max delay (as virtual pairs);
+  - is delayed by its own random whole number of samples, uniform in 0 .. max delay (as regular pairs);
   - has its rise stretched about its own random pivot on the foot of the edge: below the pivot the pulse is untouched,
     so the label (the difference of the two delays) is exact for the foot; above it time runs 1 / s slower, with
     s = 1 + stretch * N(0, 1), clamped to STRETCH_CLAMP;
   - gets its own baseline segment, cut from the detector's own records.
 Reading the foot costs noise jitter and reading higher costs stretch error, so the pair loss pushes the net to a low
 level in between, as a real coincidence does. Independent noise in the two members also makes amplifying the noise
-cost loss, which virtual pairs cannot see (both members carry the same noise); on the data tried so far the
+cost loss, which regular pairs cannot see (both members carry the same noise); on the data tried so far the
 validation loss then follows the timing, and long training does not turn the CTR back up.
 
 Every setting is measured on the detector's own training singles (a1_settings):

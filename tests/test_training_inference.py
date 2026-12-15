@@ -160,7 +160,7 @@ def test_pairs_and_pulse_shapes_must_match(tmp_path):
     two = np.stack([make_pulses(100), make_pulses(100, seed = 2)], -1)
     with pytest.raises(ValueError, match = r'expected pulses \(N, M\)'):
         train_model(two, two[:50], Config(time_step = 0.2, epochs = 1), **kw)
-    with pytest.raises(ValueError, match = 'virtual'):
+    with pytest.raises(ValueError, match = 'regular'):
         train_model(make_pulses(100), make_pulses(50, seed = 1), Config(time_step = 0.2, epochs = 1, pairs = 'cable'), **kw)
 
 
@@ -208,12 +208,12 @@ def test_training_learns_sub_sample_timing(tmp_path):
 def test_a_registered_pair_generator(tmp_path):
     """A pair generator added with register_pairs is accepted by the config and train_model; with redraw it draws
     new training pairs every epoch, and what its fit returns goes into the checkpoint metadata."""
-    from mltiming.pairs import PAIRS, VirtualPairs, register_pairs
+    from mltiming.pairs import PAIRS, RegularPairs, register_pairs
 
     calls = []
 
     @register_pairs
-    class Counting(VirtualPairs):
+    class Counting(RegularPairs):
         name = 'counting'
         redraw = True
 
