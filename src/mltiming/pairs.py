@@ -44,7 +44,6 @@ class Pairs:
       name     its name (the config's `pairs`)
       redraw   True to draw new training pairs every epoch (validation pairs are drawn once)
       settings its own config keys and their defaults, stored in the checkpoint metadata (read with self.setting)
-      per_detector  settings that may be given as one value per detector (a list, split by config.for_detectors)
 
     and, if it needs to, draw() (default: make_pairs of each pulse with itself); fit() if it measures what it needs
     on the training pulses; check(cfg) (a classmethod) to reject settings before any work is done. The instance holds
@@ -56,7 +55,6 @@ class Pairs:
     name = None
     redraw = False
     settings = {}
-    per_detector = ()
 
     @classmethod
     def check(cls, cfg):

@@ -44,7 +44,6 @@ class ModelType:
                   crop's first `moments_order` moments, normalised by `normalization_method` (settings it must declare)
       min_points  the shortest crop it takes: train_model adds baseline samples before the crossing to reach it
       settings    its own config keys and their defaults, stored in the checkpoint metadata
-      per_detector  settings that may be given as one value per detector (a list, split by config.for_detectors)
 
     and implements build(metadata): the torch module, (N, F) features to (N, 1) times. check(cfg) may raise
     ValueError (or ImportError) on settings it cannot use; load_config calls it.
@@ -53,7 +52,6 @@ class ModelType:
     features = 'crop'
     min_points = 1
     settings = {}
-    per_detector = ()
 
     @classmethod
     def check(cls, cfg):
@@ -181,7 +179,7 @@ class KANType(ModelType):
 
     @classmethod
     def build(cls, metadata):
-        return _kan()(metadata.get('kan_architecture') or metadata['architecture'])   # 'architecture' before 0.3
+        return _kan()(metadata['kan_architecture'])
 
 
 def count_parameters(model):

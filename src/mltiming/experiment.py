@@ -24,7 +24,7 @@ import numpy as np
 from . import prepare as P
 from . import reference as R
 from .analysis import SUB_SAMPLE_CTR, suspicious_ctr
-from .config import for_detectors, load_experiment
+from .config import load_experiment
 from .data import same_time_step
 
 
@@ -58,10 +58,10 @@ def train(path, device=None):
     if cfg.ctr_every is not None and 'test' not in info:
         raise ValueError(f"ctr_every: one detector ({', '.join(dets)}), no coincidences to time: leave ctr_every out")
     paths = []
-    for d, c in zip(dets, for_detectors(cfg, len(dets))):
+    for d in dets:
         x, xv = (np.load(os.path.join(exp['out'], f'{d}_{s}.npz'))['data'] for s in ('train', 'val'))
         ckpt = checkpoint(exp, cfg, d)
-        train_model(x, xv, c, name=os.path.basename(ckpt), output_dir=os.path.dirname(ckpt), detectors=[d],
+        train_model(x, xv, cfg, name=os.path.basename(ckpt), output_dir=os.path.dirname(ckpt), detectors=[d],
                     device=device, test_pulses=held_out(exp, info, d) if cfg.ctr_every else None)
         paths.append(ckpt)
     if cfg.ctr_every is not None:

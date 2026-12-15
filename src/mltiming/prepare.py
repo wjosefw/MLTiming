@@ -153,8 +153,7 @@ def load_dataset(path):
     """The dataset keys of the experiment file at `path`, completed with the defaults (module docstring), with the
     time step, threshold and baseline_samples of its training settings. Returns (cfg, events)."""
     exp, train = load_experiment(path)
-    cfg = dict(exp, time_step=train.time_step, threshold=train.threshold, baseline_samples=train.baseline_samples,
-               pairs=train.pairs)
+    cfg = dict(exp, time_step=train.time_step, threshold=train.threshold, baseline_samples=train.baseline_samples)
     x = open_events(cfg['data'])
     nch = x.shape[2]
     cfg['detectors'] = detector_channels(nch, cfg['detectors'], f"{cfg['data']}: ")     # the channels exist
@@ -240,7 +239,7 @@ def prepare(cfg, x, figure=True):
         return p[ok], int((~ok).sum())
 
     info = dict(data=cfg['data'], events=n, samples=int(x.shape[1]), time_step=cfg['time_step'],
-                pairs=cfg.get('pairs'), detectors=dets,
+                detectors=dets,
                 gate={d: list(g) for d, g in gates.items()},
                 gate_source={d: 'given' if d in given else
                              f"measured: photopeak +- {cfg['gate_fwhm']:g} FWHM / 2" for d in dets},

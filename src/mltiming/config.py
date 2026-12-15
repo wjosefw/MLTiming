@@ -11,7 +11,7 @@ import importlib.util
 import math
 import os
 import warnings
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import dataclass, field, fields
 
 import yaml
 
@@ -217,21 +217,6 @@ def require_time_step(cfg):
     if cfg.time_step is None:
         raise ValueError('time_step is not set: give the sampling step of your data (ns) in the config (time_step).')
     return cfg.time_step
-
-
-def for_detectors(cfg, n):
-    """n configs, one per detector: each per-detector setting of the model type and the pair generator given as a
-    list is split, one value each (ValueError if the list is not n long)."""
-    out = [dict(cfg.settings) for _ in range(n)]
-    for spec in components(cfg):
-        for k in spec.per_detector:
-            v = cfg.settings.get(k)
-            if isinstance(v, (list, tuple)):
-                if len(v) != n:
-                    raise ValueError(f'{k} has {len(v)} values for {n} detector(s): give one, or one per detector')
-                for s, x in zip(out, v):
-                    s[k] = x
-    return [replace(cfg, settings = s) for s in out]
 
 
 # ----------------------------------------------------------------------------------------------------------------------
