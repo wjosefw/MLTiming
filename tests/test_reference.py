@@ -16,16 +16,13 @@ def pulses(onset, rng):
     return (p / p.max(1, keepdims=True)).astype(np.float32)
 
 
-def dataset(tmp_path, detectors, n=3000, seed=0, copies=False):
-    """A prepared-dataset directory, one pair, as prepare writes it: the two timed channels, each jittered by SIGMA
-    (copies: also a noise channel after each, as mltiming < 0.7 wrote test sets of [timed, copy] detectors)."""
+def dataset(tmp_path, detectors, n=3000, seed=0):
+    """A prepared-dataset directory, one pair, as prepare writes it: the two channels, each jittered by SIGMA."""
     rng = np.random.default_rng(seed)
     t0 = 60 + rng.uniform(0, 20, n)
     chs = []
     for _ in detectors:
         chs.append(pulses(t0 + rng.normal(0, SIGMA / TS, n), rng))
-        if copies:
-            chs.append(rng.normal(0, 1, (n, M)).astype(np.float32))
     out = tmp_path / 'out'
     out.mkdir()
     a, b = detectors
@@ -43,13 +40,6 @@ def test_known_ctr(tmp_path):
         assert r[m]['ctr_held_out'] == pytest.approx(2.35482 * np.sqrt(2) * SIGMA * 1000, rel=0.1)
     assert r['LED']['setting']['level'] in R.LED_LEVELS
     assert (out / 'reference.png').exists()
-
-
-def test_test_sets_with_copies_need_prepare_again(tmp_path):
-    """Test sets that still hold the copies of [timed, copy] detectors (mltiming < 0.7) are refused, not misread."""
-    out = dataset(tmp_path, {'A': 0, 'B': 2}, copies=True)
-    with pytest.raises(ValueError, match='prepare` again'):
-        R.reference(str(out))
 
 
 def test_a_spike_is_not_a_ctr():

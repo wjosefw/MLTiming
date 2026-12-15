@@ -146,10 +146,7 @@ def plot(results, tofs, path):
 
 def test_set(out, t):
     """A pair's test coincidences (N, M, 2): its two detectors' channels."""
-    x = np.load(os.path.join(out, t['file']))['data']
-    if x.ndim != 3 or x.shape[2] != 2:
-        raise ValueError(f"{out}: prepared by an older mltiming (test sets with copies): run `mltiming prepare` again")
-    return x
+    return np.load(os.path.join(out, t['file']))['data']
 
 
 def reference(out):
