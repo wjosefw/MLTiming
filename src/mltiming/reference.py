@@ -151,7 +151,8 @@ def test_set(out, t):
 
 def reference(out):
     """The LED and CFD references of every detector pair in a prepared dataset `out`; writes reference.json and
-    reference.png there and returns the reference.json content."""
+    reference.png there. Returns (the reference.json content, {pair: {'LED': tof, 'CFD': tof}}: the TOF (ns) of every
+    test coincidence at the chosen settings)."""
     with open(os.path.join(out, 'info.json')) as f:
         info = json.load(f)
     if 'test' not in info:
@@ -175,4 +176,4 @@ def reference(out):
         json.dump(res, f, indent=1)
     plot(results, tofs, os.path.join(out, 'reference.png'))
     print('Saved', os.path.join(out, 'reference.json'), 'and reference.png')
-    return res
+    return res, tofs

@@ -81,10 +81,10 @@ mltiming infer example_data/experiment.yaml      # the CTR table -> example_data
               'training and validation singles, each detector pair\'s test coincidences → ' + M('out/') +
               ', with ' + M('energy.png') + ' and ' + M('info.json')],
              ['train', 'one model per detector on its own singles → ' +
-              M('out/models/&lt;model_type&gt;_&lt;pairs&gt;_&lt;detector&gt;') + ', with its loss and validation '
-              'figures in ' + M('out/models/figures/')],
+              M('out/models/&lt;model_type&gt;_&lt;pairs&gt;_&lt;detector&gt;') + ', with its crop, loss and '
+              'validation figures in ' + M('out/models/figures/')],
              ['infer', 'LED, CFD and the network on each pair\'s test coincidences → ' + M('out/results.md') +
-              ', ' + M('results.json') + ', ' + M('reference.png')],
+              ', ' + M('results.json') + ', ' + M('results.png') + ', ' + M('reference.png')],
              ['infer --data new.npy', 'times new events with the trained models and prints the CTR of every pair; ' +
               M('--output times.npz') + ' saves every detector\'s timestamps']],
             [0.25, 0.75])]
@@ -184,9 +184,12 @@ S += [P('8. train: the crop, the pairs and the network', 'h1'),
       bullets(['Each model is saved as ' + M('out/models/&lt;model_type&gt;_&lt;pairs&gt;_&lt;detector&gt;') + ' (' +
                M('.pt') + ' weights, ' + M('.json') + ' metadata: crop, time step, settings). Changing ' +
                M('model_type') + ' or ' + M('pairs') + ' and training again keeps the other models.',
-               M('figures/&lt;name&gt;_loss.png') + ': training and validation loss; ' + M('_val_delays.png') +
-               ' and ' + M('_val_error.png') + ': the predicted against the true delay differences of the '
-               'validation pairs.',
+               M('figures/&lt;name&gt;_crop.png') + ': the crop on the training pulses, with the samples the '
+               'most-delayed pair member reads; ' + M('_loss.png') + ': training and validation loss (with patience, '
+               'the kept epoch marked); ' + M('_val_delays.png') + ' and ' + M('_val_error.png') + ': the predicted '
+               'against the true delay differences of the validation pairs; for A1, ' + M('_a1.png') + ': its '
+               'measured settings (pivot range, the level the crop reaches, stretch, noise) on the median pulse, and '
+               'pairs of the first draw.',
                'With ' + M('ctr_every: 25') + ' (two detectors or more), the held-out test coincidences are timed every '
                '25 epochs and ' + M('figures/&lt;model_type&gt;_&lt;pairs&gt;_ctr_epochs.png') + ' shows the CTR against '
                'epoch, with LED and CFD once ' + M('infer') + ' has run: where training stops improving (the knee). '
@@ -214,7 +217,8 @@ S += [P('9. infer: the CTR table', 'h1'),
                'A CTR marked <b>*</b> is not a timing resolution: the TOF sits on the sampling grid, or the CTR is '
                'below a tenth of the sampling step (usually an undertrained model). ' + M('results.json') +
                ' says which.',
-               M('reference.png') + ': the LED and CFD scans and their TOF histograms.'])]
+               M('results.png') + ': the held-out TOF histogram of LED, CFD and the network, each with its fit; ' +
+               M('reference.png') + ': the LED and CFD scans.'])]
 if os.path.exists(os.path.join(EXAMPLE, 'results.json')):
     R = json.load(open(os.path.join(EXAMPLE, 'results.json')))
     rows = [['Method', 'Held-out half (ps)', 'All events (ps)']]
@@ -226,6 +230,9 @@ if os.path.exists(os.path.join(EXAMPLE, 'results.json')):
             'gives 333 ps):'), table(rows, [0.4, 0.3, 0.3]),
           P('Synthetic pulses all have the same shape, so the network has little to learn beyond the leading edge; '
             'real detectors are where it gains (see the paper).', 'small')]
+if os.path.exists(os.path.join(EXAMPLE, 'results.png')):
+    S += [figure(os.path.join(EXAMPLE, 'results.png'), 1.0, 'results.png of the synthetic example: the held-out TOF '
+                 'histograms of LED, CFD and the network, each with its Gaussian fit.')]
 if os.path.exists(os.path.join(EXAMPLE, 'reference.png')):
     S += [figure(os.path.join(EXAMPLE, 'reference.png'), 1.0, 'reference.png of the synthetic example: the CTR '
                  'against the LED level and CFD fraction (left), the CFD scan over fraction and delay (centre), and '

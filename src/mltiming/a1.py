@@ -163,3 +163,45 @@ class A1Draws:
             x = self.raw[r, i0] * (1 - f) + self.raw[r, i0 + 1] * f
             out.append(x + self.bank[torch.randint(0, self.bank.shape[0], (n,), device=dev, generator=generator)])
         return torch.stack(out, -1), d[:, 0] - d[:, 1]
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Figure
+# ----------------------------------------------------------------------------------------------------------------------
+def plot_a1(x, settings, pairs, labels, before, ts, threshold, name, path, n_pairs=4):
+    """What A1 measured on a detector's training pulses x (N, M), on their median edge: the pivot range, the level
+    the crop reaches, the stretch and the noise (left); n_pairs pairs of the first draw (right)."""
+    from matplotlib.figure import Figure
+    x = np.asarray(x[:2000], np.float64)
+    edge = crop_pulses(x, threshold, before, 1)[1]
+    k = np.arange(-(before + 5), 25)
+    idx = edge[:, None] + k[None]
+    ok = (idx >= 0).all(1) & (idx < x.shape[1]).all(1)
+    med = np.median(np.take_along_axis(x[ok], idx[ok], 1), 0)
+    fig = Figure(figsize=(13, 4.5))
+    a, b = fig.subplots(1, 2)
+    a.plot(k * ts, med, color='k', lw=1.5, label='Median pulse')
+    a.axhspan(settings['pivot_lo'], settings['pivot_hi'], color='C2', alpha=0.3,
+              label=f"Pivot range {100 * settings['pivot_lo']:.2f} - {100 * settings['pivot_hi']:.0f} %")
+    a.axhline(settings['window_level'], color='C1', ls='--', lw=1,
+              label=f"Level the crop reaches {100 * settings['window_level']:.1f} %")
+    a.axhline(threshold, color='gray', ls=':', lw=1, label=f'Threshold {100 * threshold:g} %')
+    a.text(0.02, 0.97, f"rise {100 * settings['pivot_lo']:.2f} -> {100 * settings['window_level']:.1f} %: "
+                       f"{settings['stretch_info']['median_ns']:.2f} ns, stretched by sd {100 * settings['stretch']:.2f} %"
+                       f"\nbaseline noise sd {100 * settings['sd']:.2f} %", transform=a.transAxes, va='top', fontsize=8)
+    top = min(1.05, 2 * settings['window_level'] + 0.1)
+    end = k[min(len(k) - 1, int(np.argmax(med > top)) + 2)] if (med > top).any() else k[-1]
+    a.set(xlabel='Time from the edge sample (ns)', ylabel='Fraction of the maximum', title=f'{name}: A1 settings',
+          ylim=(-0.02, top), xlim=(k[0] * ts, end * ts))
+    a.grid(True, alpha=0.3)
+    a.legend(fontsize=8, loc='lower right')
+    t = (np.arange(pairs.shape[1]) - before) * ts
+    for i in range(min(n_pairs, len(pairs))):
+        b.plot(t, pairs[i, :, 0], '.-', color=f'C{i}', label=f'd0 - d1 = {labels[i]:.2f} ns')
+        b.plot(t, pairs[i, :, 1], '.--', color=f'C{i}')
+    b.set(xlabel='Crop time (ns)', ylabel='Fraction of the maximum',
+          title='A1 pairs of the first draw (member 0 solid, 1 dashed)')
+    b.grid(True, alpha=0.3)
+    b.legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)

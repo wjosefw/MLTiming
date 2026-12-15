@@ -38,7 +38,7 @@ def test_prepare_train_infer(tmp_path, capsys):
         assert f"{d}: 2 epochs, window {meta['before_samples']} + {meta['after_samples']} samples" in res['methods'][2]['setting']
     assert res['methods'][0]['ctr_held_out'] == pytest.approx(333, rel=0.15)      # LED
     assert res['methods'][1]['ctr_held_out'] == pytest.approx(333, rel=0.15)      # CFD
-    assert {'results.md', 'reference.json', 'reference.png', 'test_ch0_ch1.npz'} <= set(os.listdir(out))
+    assert {'results.md', 'results.png', 'reference.json', 'reference.png', 'test_ch0_ch1.npz'} <= set(os.listdir(out))
 
     # another model type: trained beside the first; infer times the one the file names
     ckpt = out / 'models' / 'CNN_regular_ch0.pt'

@@ -31,7 +31,7 @@ class Pairs:
       redraw   True to draw new training pairs every epoch (validation pairs are drawn once)
 
     and, if it needs to, draw() (default: make_pairs of each pulse with itself); fit() if it measures what it needs
-    on the training pulses. The instance holds
+    on the training pulses; figure() if it has something to show. The instance holds
     the config (`cfg`, with time_step and threshold), the crop (`before`, `after`, samples around the edge sample),
     `max_delay` (ns), `label` (the model's name, for messages) and `device` (the torch device training runs on). For `mltiming train` to continue a run exactly
     (training.train_model), draws must come from numpy's or torch's global random state, or from generators that
@@ -47,6 +47,10 @@ class Pairs:
     def fit(self, train_pulses):
         """Measure what the pairs need on the training pulses (N, M). Returns entries for the checkpoint metadata."""
         return {}
+
+    def figure(self, pulses, pairs, labels, prefix):
+        """Save a figure of the pairs (prefix + '_<name>.png'), from the training pulses and their first draw; it must
+        draw no random numbers. Default: none."""
 
     def draw(self, pulses, split = 'train'):
         """Pairs (N, before + after, 2) float32 and labels (N,) float32, ns (member 0's time minus member 1's) from
@@ -82,6 +86,11 @@ class A1Pairs(Pairs):
               f"{100 * s['window_level']:.1f} %), baseline noise as recorded", flush = True)
         return {'a1': {k: v for k, v in s.items() if k != 'stretch_info'} | {
             'stretch_clamp': STRETCH_CLAMP, 'rise_time_ns': s['stretch_info']['median_ns']}}
+
+    def figure(self, pulses, pairs, labels, prefix):
+        from .a1 import plot_a1
+        plot_a1(np.asarray(pulses), self.measured, pairs, labels, self.before, self.cfg.time_step, self.cfg.threshold,
+                self.label, f'{prefix}_a1.png')
 
     def draw(self, pulses, split = 'train'):
         import torch

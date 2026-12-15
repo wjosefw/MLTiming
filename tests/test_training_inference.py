@@ -1,4 +1,5 @@
 import json
+import os
 
 import numpy as np
 import pytest
@@ -55,6 +56,7 @@ def test_train_save_and_predict(tmp_path, model_type):
     model, metadata, history = train_model(train, val, cfg, name = 'm', output_dir = str(tmp_path),
                                            figures_dir = str(tmp_path / 'fig'), device = torch.device('cpu'))
     assert (tmp_path / 'm.pt').exists() and json.load(open(tmp_path / 'm.json'))['model_type'] == model_type
+    assert {f'm_{f}.png' for f in ('crop', 'loss', 'val_delays', 'val_error')} == set(os.listdir(tmp_path / 'fig'))
     assert history['val_predictions'].shape == (100, 2) and history['train_loss'].shape == (2,)
     times = predict(str(tmp_path / 'm'), test)
     assert times.shape == (50,) and np.all(np.isfinite(times))

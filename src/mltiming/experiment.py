@@ -14,7 +14,8 @@ figures/<model_type>_<pairs>_ctr_epochs.png (the knee). It needs two detectors o
 
 infer writes, in `out`: reference.json and reference.png (the LED and CFD settings, chosen on the even-numbered test
 coincidences), results.json and results.md: for each detector pair, the CTR of LED, CFD and the network on the
-held-out (odd-numbered) half of its test coincidences and on all of them.
+held-out (odd-numbered) half of its test coincidences and on all of them, and results.png: their held-out TOF
+histograms with the Gaussian fits.
 """
 import json
 import os
@@ -160,6 +161,28 @@ def table(results):
     return '\n'.join(lines)
 
 
+def plot_results(tofs, path):
+    """The held-out TOF histogram of every method with its Gaussian fit (the CTR in the legend): one row per detector
+    pair, one panel per method, on a common time axis. tofs: {pair: {method: TOF of every test coincidence (ns)}}."""
+    import matplotlib.pyplot as plt
+
+    from .analysis import plot_coincidence
+    n = max(len(m) for m in tofs.values())
+    fig, axes = plt.subplots(len(tofs), n, figsize=(4.5 * n, 3.8 * len(tofs)), squeeze=False, sharex=True)
+    for row, (pair, methods) in zip(axes, tofs.items()):
+        for k, (ax, (m, tof)) in enumerate(zip(row, methods.items())):
+            plt.sca(ax)
+            try:
+                plot_coincidence(tof[1::2], label=m, color=f'C{k}')
+            except RuntimeError:                      # no CTR (R.ctr): no fit to draw
+                ax.plot([], [], ' ', label=f'{m}: no CTR')
+            ax.legend(fontsize=8, loc='upper left')
+            ax.set(title=f'{pair}, held-out half', xlabel=r'$\Delta t$ - offset (ns)', ylabel='Counts')
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+
+
 def trained(meta):
     """How long a checkpoint was trained: 'N epochs', or with patience the epoch kept (lowest validation loss)."""
     if meta.get('patience') is None:
@@ -180,7 +203,7 @@ def infer(path, data=None, output=None, device=None):
     if 'test' not in info:
         raise ValueError(f"{exp['out']}: one detector, no coincidences to time")
     models = load_models(exp, cfg, info['detectors'], device)
-    ref = R.reference(exp['out'])
+    ref, tofs = R.reference(exp['out'])
     method = f'{cfg.model_type}, {cfg.pairs} pairs'
     settings = {d: f"{trained(m[1])}, window {m[1]['before_samples']} + {m[1]['after_samples']} samples, "
                    f"delays to {m[1]['max_delay_ns']:.3g} ns" for d, m in models.items()}
@@ -199,6 +222,7 @@ def infer(path, data=None, output=None, device=None):
         ta, tb = (predict(models[d], x[:, :, k], device=device, time_step=info['time_step'])
                   for k, d in enumerate((a, b)))
         tof = ta - tb
+        tofs[pair][method] = tof
         held, err_held = R.ctr(tof[1::2])
         full, err_full = R.ctr(tof)
         rows.append(dict(method=method, setting='; '.join(f'{d}: {settings[d]}' for d in (a, b)),
@@ -211,7 +235,8 @@ def infer(path, data=None, output=None, device=None):
     with open(os.path.join(exp['out'], 'results.md'), 'w') as f:
         f.write(md + '\n')
     print('\n' + md)
-    print(f"Saved {os.path.join(exp['out'], 'results.md')} and results.json")
+    plot_results(tofs, os.path.join(exp['out'], 'results.png'))
+    print(f"Saved {os.path.join(exp['out'], 'results.md')}, results.json and results.png")
     return results
 
 

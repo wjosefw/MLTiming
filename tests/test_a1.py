@@ -57,6 +57,7 @@ def test_experiment_with_A1_pairs(tmp_path):
     for command in ('prepare', 'train', 'infer'):
         main([command, str(path)])
     res = json.load(open(tmp_path / 'out' / 'results.json'))
+    assert (tmp_path / 'out' / 'models' / 'figures' / 'CNN_A1_ch0_a1.png').exists()
     assert [r['method'] for r in next(iter(res.values()))['methods']] == ['LED', 'CFD', 'CNN, A1 pairs']
     path.write_text(base + 'pairs: regular\n')
     main(['train', str(path)])

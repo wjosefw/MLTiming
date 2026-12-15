@@ -23,7 +23,7 @@ from .config import Config, check_components, require_time_step
 from .data import check_pulses
 from .models import build_model, count_parameters, model_type
 from .pairs import pair_type
-from .preprocessing import apply_normalization, model_features, moments, normalize, threshold_crossing, window_from_singles
+from .preprocessing import apply_normalization, crop_pulses, model_features, moments, normalize, threshold_crossing, window_from_singles
 
 
 def set_seed(seed):
@@ -53,14 +53,17 @@ def make_loader(inputs, labels, batch_size = 32, shuffle = True):
     return torch.utils.data.DataLoader(dataset, batch_size = batch_size, shuffle = shuffle)
 
 
-def plot_loss(train_loss, val_loss, path):
-    """Save the log10 training and validation loss curves to path."""
+def plot_loss(train_loss, val_loss, path, kept = None):
+    """Save the log10 training and validation loss curves to path; `kept`: the epoch whose weights are kept (with
+    patience, the lowest validation loss so far), marked."""
     from matplotlib.figure import Figure
     epochs = np.arange(1, len(train_loss) + 1)
     fig = Figure(figsize = (10, 6))
     ax = fig.subplots()
     ax.plot(epochs, np.log10(train_loss), label = 'Training loss', color = 'blue')
     ax.plot(epochs, np.log10(val_loss), label = 'Validation loss', color = 'orange')
+    if kept:
+        ax.axvline(kept, color = 'green', ls = '--', lw = 1, label = f'Kept: epoch {kept} (lowest validation loss)')
     ax.set_xlabel('Epoch')
     ax.set_ylabel('log10(loss)')
     ax.legend()
@@ -134,7 +137,8 @@ def train_loop(model, optimizer, train_loader, val_loader, epochs, device = None
         if epoch % log_every == 0 or epoch == epochs - 1 or stopped:
             print(f'Epoch {epoch + 1}/{epochs}: loss train {train_loss[epoch]:.6f}, val {val_loss[epoch]:.6f}', flush = True)
             if loss_plot is not None:
-                plot_loss(train_loss[:epoch + 1], val_loss[:epoch + 1], loss_plot)
+                plot_loss(train_loss[:epoch + 1], val_loss[:epoch + 1], loss_plot,
+                          kept = best['epoch'] if patience is not None else None)
         if stopped:
             print(f"Stopped at epoch {epoch + 1}: no lower validation loss in {patience} epochs (lowest at epoch "
                   f"{best['epoch']})", flush = True)
@@ -192,7 +196,7 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     train_pulses, val_pulses: max-normalised pulses (N, M) of one detector, or of several detectors concatenated (a
     model shared by them). config: a Config (time_step required; load_config checks it); config.pairs the pair
     generator (pairs.py). detectors: labels of the detectors the pulses come from, stored in the metadata.
-    log_every: epochs between progress lines.
+    log_every: epochs between progress lines; the loss figure is redrawn as often.
     test_pulses: with config.ctr_every, {label: max-normalised pulses (N, M)} of this detector timed every ctr_every
     epochs and at the last (training is unchanged by it); saved to output_dir/name_test_times.npz (`epochs`, and one
     (epochs, N) array per label), the CTR curve's input (experiment.ctr_curves).
@@ -213,7 +217,8 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
 
     Steps: check_training_pulses, crop_window, the pair generator (fit, draw), pair_features, build_metadata,
     saved_run, train_loop, save_trained, save_run. Saves output_dir/name.pt, name.json and name_state.pt, and
-    figures_dir (default output_dir/figures)/name_{loss,val_delays,val_error}.png.
+    figures_dir (default output_dir/figures)/name_{crop,loss,val_delays,val_error}.png (and what the pair generator
+    draws, Pairs.figure: name_a1.png for A1).
     Returns (model, metadata, history), history as train_loop's.
     """
     cfg = config or Config()
@@ -233,6 +238,10 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     extra = generator.fit(train_pulses)
     train, y_train = generator.draw(train_pulses, 'train')
     val, y_val = generator.draw(val_pulses, 'val')
+    os.makedirs(figures_dir, exist_ok = True)              # figures from what is drawn already: no random numbers
+    plot_crop(train_pulses, cfg.threshold, before, after, max_delay, cfg.time_step, name,
+              os.path.join(figures_dir, f'{name}_crop.png'))
+    generator.figure(train_pulses, train, y_train, os.path.join(figures_dir, name))
     source = 'from the config' if window is None else (f"measured: baseline noise {100 * window['noise_sd']:.2f} % of "
                                                          f"the maximum, crop ends at {100 * window['end_level']:.0f} % of the edge")
     print(f'{name}: {len(train_pulses)} training and {len(val_pulses)} validation pulses ({cfg.pairs} pairs). Window '
@@ -251,7 +260,6 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     def redraw():
         pairs, labels = generator.draw(train_pulses, 'train')
         return make_loader(model_features(pairs, metadata), labels, batch_size = cfg.batch_size, shuffle = True)
-    os.makedirs(figures_dir, exist_ok = True)
     state_path = os.path.join(output_dir, f'{name}_state.pt')
     times_path = os.path.join(output_dir, f'{name}_test_times.npz')
     run = run_identity(cfg, detectors, train_pulses, val_pulses)
@@ -462,6 +470,34 @@ def _crossing(pulses, threshold, name):
               'left out', flush = True)
         return pulses[ok]
     return pulses
+
+
+def plot_crop(pulses, threshold, before, after, max_delay, time_step, name, path, n = 200):
+    """The crop on a detector's training pulses: n of them and their median against time from the edge sample, the
+    samples the network reads (the crop) and those of the most-delayed pair member (max_delay earlier on the pulse),
+    and the threshold the crop is aligned on."""
+    from matplotlib.figure import Figure
+    x = np.asarray(pulses[:n], np.float64)
+    edge = crop_pulses(x, threshold, before, after)[1]
+    d = int(round(max_delay / time_step))
+    k = np.arange(-(before + d + 5), after + 15)
+    idx = edge[:, None] + k[None]
+    ok = (idx >= 0).all(1) & (idx < x.shape[1]).all(1)
+    seg, t = np.take_along_axis(x[ok], idx[ok], 1), k * time_step
+    fig = Figure(figsize = (7, 4.5))
+    ax = fig.subplots()
+    ax.plot(t, seg.T, color = 'C0', alpha = 0.08, lw = 0.6)
+    ax.plot(t, np.median(seg, 0), color = 'k', lw = 1.5, label = 'Median pulse')
+    ax.axvspan(-before * time_step, (after - 1) * time_step, color = 'C1', alpha = 0.25,
+               label = f'Crop: {before} + {after} samples')
+    if d:
+        ax.axvspan(-(before + d) * time_step, (after - 1 - d) * time_step, fill = False, hatch = '//', ec = 'C2', lw = 0,
+                   label = f'Most-delayed member ({max_delay:.3g} ns)')
+    ax.axhline(threshold, color = 'gray', ls = '--', lw = 1, label = f'Threshold {100 * threshold:g} %')
+    ax.set(xlabel = 'Time from the edge sample (ns)', ylabel = 'Fraction of the maximum', title = f'{name}: the crop')
+    ax.grid(True, alpha = 0.3)
+    ax.legend(fontsize = 8)
+    fig.savefig(path, dpi = 110)
 
 
 def _validation_figures(predicted, target, prefix):
