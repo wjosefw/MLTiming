@@ -43,8 +43,7 @@ S += [P('1. What it does', 'h1'),
                '<b>Regular or A1 pairs.</b> The copy is the pulse itself (regular, the paper\'s), or each copy '
                'also gets its own rise-time stretch and baseline noise (A1, section 10).',
                '<b>Four networks</b>: a CNN and an MLP on the cropped waveform (' + M('CNN') + ', ' + M('MLPWAVE') +
-               '), an MLP and a KAN on its moments (' + M('MLP') + ', ' + M('KAN') + '). More can be added as '
-               'plug-ins.']),
+               '), an MLP and a KAN on its moments (' + M('MLP') + ', ' + M('KAN') + ').']),
       P('The method is described in <i>MLTiming: Pairwise-Constrained Learning for Improving Timing Resolution in '
         'TOF-PET</i>, IEEE Transactions on Radiation and Plasma Medical Sciences (2026), '
         'doi:10.1109/TRPMS.2026.3673922.', 'small')]
@@ -135,7 +134,6 @@ batch_size: 32
 learning_rate: 1.0e-5
 seed: 42
 ctr_every: null               # CTR against epoch every this many epochs (section 8)
-plugins: []                   # Python files or modules that add model types or pair generators
 '''),
       P('The own settings of the model types (' + M('num_neurons') + ', ' + M('moments_order') + ', ' +
         M('normalization_method') + ', ' + M('kan_architecture') + ') go in the same file; ' + M('mltiming config') +
@@ -285,29 +283,8 @@ print(f'CTR {1000 * fit.fwhm:.1f} ps')
                M('notebooks/quickstart.ipynb') + ' goes through these steps on synthetic data, with plots of the crop '
                'and the pairs, and the LED / CFD comparison.'])]
 
-S += [P('12. Adding a model type or a way of making pairs', 'h1'),
-      P('Both are plug-ins in a Python file listed under ' + M('plugins') + ' (relative to the experiment file; '
-        'module names work too). Their names are then accepted as ' + M('model_type') + ' and ' + M('pairs') +
-        ', and their settings as keys of the experiment file, checked like any other.'),
-      table([['To add', 'Subclass', 'Give it'],
-             ['a model type', M('mltiming.models.ModelType'), M('name') + '; ' + M('features') + ' (' + M("'crop'") +
-              ' or ' + M("'moments'") + '); ' + M('settings') + ' with defaults; ' + M('build(metadata)') +
-              ' returning the torch module; register with ' + M('register_model')],
-             ['a pair generator', M('mltiming.pairs.Pairs'), M('name') + '; ' + M('draw') + ' (and ' + M('fit') +
-              ' if it measures something on the training pulses; ' + M('redraw = True') + ' for new pairs every '
-              'epoch); ' + M('settings') + '; register with ' + M('register_pairs') + '. For ' + M('train') + ' to continue '
-              'a run exactly, draw from numpy\'s or torch\'s global random state']],
-            [0.16, 0.32, 0.52]),
-      code('''
-plugins: [linear.py]
-model_type: LINEAR        # registered by linear.py
-bias: false               # one of its own settings
-'''),
-      P('A checkpoint records its plug-ins, relative to its own folder: keep them together when moving them. ' +
-        M('src/mltiming/models.py') + ' and ' + M('pairs.py') + ' hold the built-in ones as examples.')]
-
 # ----------------------------------------------------------------------------------------------------------------
-S += [P('13. Running times', 'h1'),
+S += [P('12. Running times', 'h1'),
       table([['Run', 'Time'],
              ['Synthetic example, CPU: prepare (40,000 events)', 'about 2 s'],
              ['Synthetic example, CPU: train (2 detectors × 3,000 singles, 40 epochs)', 'about 35 s'],
@@ -315,7 +292,7 @@ S += [P('13. Running times', 'h1'),
              ['Paper data, GPU: train one CNN (500 epochs)', '10–12 min per detector']],
             [0.7, 0.3])]
 
-S += [H('14. Common problems',
+S += [H('13. Common problems',
       table([['Message or symptom', 'Cause and fix'],
              ['`pairs` / `detectors` is required', 'Add ' + M('pairs') + ' (regular or A1) and ' + M('detectors') +
               ' (the channels, section 6) to the experiment file.'],

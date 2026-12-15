@@ -1,6 +1,6 @@
 """Training pairs: how two pulses with a known time difference are made from one detector's singles.
 
-A pair generator is a subclass of Pairs registered under a name, the config's `pairs`. train_model builds one per
+A pair generator is a subclass of Pairs named by the config's `pairs`. train_model builds one per
 model with the crop and the delays, lets it measure what it needs on the training pulses (`fit`), and draws the
 training and validation pairs (`draw`): once, or again every epoch if the generator sets `redraw`.
 
@@ -10,28 +10,14 @@ The package's generators (both virtual pairs: made from one detector's singles a
            (preprocessing.make_pairs)
   A1       regular pairs whose members also get their own rise-time stretch and their own baseline noise, redrawn
            every epoch, every setting measured on the training singles (mltiming.a1)
-
-Others are added with `register_pairs` (a subclass with its own `name`), from Python or a config's `plugins`, and
-are then accepted wherever `pairs` is, with their own settings. Their checkpoints are ordinary checkpoints: inference
-does not depend on how the model was trained.
+Inference does not depend on how a model was trained.
 """
 import numpy as np
 
 from .preprocessing import crop_pulses, make_pairs
 
-PAIRS = {}
-
-
-def register_pairs(cls):
-    """Register a Pairs subclass under its `name` (usable as a class decorator). Returns the class."""
-    if not (isinstance(cls, type) and issubclass(cls, Pairs) and cls.name):
-        raise ValueError('register_pairs takes a subclass of Pairs with a name.')
-    PAIRS[cls.name] = cls
-    return cls
-
-
 def pair_type(name):
-    """The Pairs subclass registered as `name`; ValueError if there is none."""
+    """The Pairs subclass named `name`; ValueError if there is none."""
     if name not in PAIRS:
         raise ValueError(f"pairs must be one of {', '.join(repr(p) for p in PAIRS)} (got {name!r}).")
     return PAIRS[name]
@@ -81,13 +67,11 @@ class Pairs:
         return crop_pulses(pulses, self.cfg.threshold, self.before, self.after)[1]
 
 
-@register_pairs
 class RegularPairs(Pairs):
     """Each pulse paired with itself: two copies, each delayed by its own random whole number of samples."""
     name = 'regular'
 
 
-@register_pairs
 class A1Pairs(Pairs):
     """A1 pairs (mltiming.a1): fit measures the A1 settings on the training pulses; every training draw is a fresh A1
     draw (torch's global random state, seeded by train_model), the validation pairs one draw of their own (seed + 1).
@@ -124,3 +108,6 @@ class A1Pairs(Pairs):
         g = torch.Generator(device = self.device).manual_seed(self.cfg.seed + 1) if split == 'val' else None
         pairs, labels = self.draws[split](g)
         return pairs.cpu().numpy(), labels.cpu().numpy()
+
+
+PAIRS = {p.name: p for p in (RegularPairs, A1Pairs)}

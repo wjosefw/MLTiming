@@ -66,7 +66,7 @@ def test_every_setting_is_checked_first(tmp_path):
     for extra, match in [(dict(model_type='RNN'), 'model_type must be one of'), (dict(pairs='splice'), 'pairs must be one of'),
                          (dict(epochz=1), 'unknown config key'), (dict(epochs='many'), 'epochs must be'),
                          (dict(time_step='0.2ns'), 'time_step must be a number'), (dict(detectors=[0, 1]), 'detectors must be'),
-                         (dict(plugins=['missing.py']), 'no file'), (dict(n_train=0), 'n_train must be greater than 0'),
+                         (dict(n_train=0), 'n_train must be greater than 0'),
                          (dict(time_step=None), '`time_step` is required'), (dict(out=None), '`out` is required')]:
         with pytest.raises(SystemExit, match=match):
             main(['prepare', write_yaml(tmp_path, **{k: v for k, v in {**BASE, **extra}.items() if v is not None})])
@@ -143,34 +143,6 @@ def test_ctr_every_epoch(tmp_path):
         main(['train', path])
     with pytest.raises(SystemExit, match='ctr_every must be greater than 0'):
         main(['train', write_yaml(tmp_path, **{**BASE, 'ctr_every': 0})])
-
-
-def test_a_plugin_model_type(tmp_path):
-    """A model type registered by a plugin file trains from the experiment file; infer loads the plugin itself."""
-    import mltiming.config as C
-    from mltiming.models import MODELS
-    events(tmp_path)
-    (tmp_path / 'linear.py').write_text(
-        'import torch.nn as nn\n'
-        'from mltiming.models import ModelType, register_model\n'
-        '@register_model\n'
-        'class Linear(ModelType):\n'
-        '    name = "LINEAR"\n'
-        '    settings = {"bias": True}\n'
-        '    @classmethod\n'
-        '    def build(cls, metadata):\n'
-        '        return nn.Linear(metadata["before_samples"] + metadata["after_samples"], 1, bias = metadata["bias"])\n')
-    path = write_yaml(tmp_path, **BASE, model_type='LINEAR', bias=False, plugins=['linear.py'])
-    try:
-        run(['prepare', path], ['train', path])
-        meta = json.load(open(tmp_path / 'out' / 'models' / 'LINEAR_regular_ch0.json'))
-        assert meta['bias'] is False and meta['plugins'] == ['../../linear.py']      # relative to the checkpoint
-        MODELS.pop('LINEAR')
-        C._LOADED.clear()                       # as in a new session: the checkpoint names its plugin
-        main(['infer', path])
-        assert 'LINEAR, regular pairs' in open(tmp_path / 'out' / 'results.md').read()
-    finally:
-        MODELS.pop('LINEAR', None)
 
 
 def test_config_prints_an_experiment_file(tmp_path, capsys):

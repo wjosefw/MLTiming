@@ -6,9 +6,8 @@ import warnings
 import numpy as np
 import torch
 
-from .config import load_plugins
 from .data import same_time_step
-from .models import MODELS, build_model
+from .models import build_model
 from .preprocessing import crop_pulses, model_features, threshold_crossing
 
 
@@ -28,9 +27,6 @@ def load_checkpoint(path, device = 'cpu'):
                                     "'.json' metadata, both written by training.")
     with open(metadata_path) as f:
         metadata = json.load(f)
-    if metadata['model_type'] not in MODELS and metadata.get('plugins'):
-        # a model type registered by a plugin: import it as training did (.py paths are relative to the checkpoint)
-        load_plugins(metadata['plugins'], os.path.dirname(os.path.abspath(metadata_path)))
     model = build_model(metadata)
     model.load_state_dict(torch.load(weights, map_location = device, weights_only = True))
     model.to(device).eval()

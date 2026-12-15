@@ -1,37 +1,21 @@
 """The networks, and the model types that use them.
 
-A model type is a subclass of ModelType registered under a name, the config's `model_type`: it says what the network
+A model type is a subclass of ModelType named by the config's `model_type`: it says what the network
 reads (the cropped waveform, or the crop's moments), its own settings and how to build it from a checkpoint's metadata.
-Four come with the package:
+The four:
 
   CNN      a CNN on the cropped waveform
   MLPWAVE  an MLP on the cropped waveform
   MLP      an MLP on the crop's moments
   KAN      a KAN on the crop's moments (needs efficient-kan)
-
-Others are added with `register_model` (a subclass with its own `name`), from Python or a config's `plugins`.
 """
 import torch.nn as nn
 import torch.nn.functional as F
 
-MODELS = {}
-
-
-def register_model(cls):
-    """Register a ModelType subclass under its `name` (usable as a class decorator). Returns the class."""
-    if not (isinstance(cls, type) and issubclass(cls, ModelType) and cls.name):
-        raise ValueError('register_model takes a subclass of ModelType with a name.')
-    if cls.features not in ('crop', 'moments'):
-        raise ValueError(f"{cls.name}: features must be 'crop' or 'moments' (got {cls.features!r}).")
-    MODELS[cls.name] = cls
-    return cls
-
-
 def model_type(name):
-    """The ModelType subclass registered as `name`; ValueError if there is none."""
+    """The ModelType subclass named `name`; ValueError if there is none."""
     if name not in MODELS:
-        raise ValueError(f"model_type must be one of {', '.join(repr(m) for m in MODELS)} (got {name!r}); others are "
-                         'added with mltiming.models.register_model, e.g. from a config\'s `plugins`.')
+        raise ValueError(f"model_type must be one of {', '.join(repr(m) for m in MODELS)} (got {name!r}).")
     return MODELS[name]
 
 
@@ -116,7 +100,6 @@ class MLP(nn.Module):
         return F.softplus(self.output(x))
 
 
-@register_model
 class CNNType(ModelType):
     """The CNN on the cropped waveform."""
     name = 'CNN'
@@ -127,7 +110,6 @@ class CNNType(ModelType):
         return CNN(window(metadata))
 
 
-@register_model
 class MLPWaveType(ModelType):
     """An MLP on the cropped waveform."""
     name = 'MLPWAVE'
@@ -138,7 +120,6 @@ class MLPWaveType(ModelType):
         return MLP(n_inputs = window(metadata), n_neurons = metadata['num_neurons'])
 
 
-@register_model
 class MLPType(ModelType):
     """An MLP on the crop's moments."""
     name = 'MLP'
@@ -162,7 +143,6 @@ def _kan():
     return KAN
 
 
-@register_model
 class KANType(ModelType):
     """A KAN on the crop's moments (efficient-kan)."""
     name = 'KAN'
@@ -180,6 +160,9 @@ class KANType(ModelType):
     @classmethod
     def build(cls, metadata):
         return _kan()(metadata['kan_architecture'])
+
+
+MODELS = {m.name: m for m in (CNNType, MLPWaveType, MLPType, KANType)}
 
 
 def count_parameters(model):

@@ -2,12 +2,8 @@
 splits (DATASET_KEYS, read by mltiming.prepare) and the training settings, all flat.
 
 The training settings are the common ones (the Config fields) and the own settings of the model type and pair
-generator (their `settings`, e.g. num_neurons). `plugins` lists Python files
-(relative to the YAML file) or modules to import first: model types and pair generators they register are then
-accepted as `model_type` and `pairs`, with their settings.
+generator (their `settings`, e.g. num_neurons).
 """
-import importlib
-import importlib.util
 import math
 import os
 import warnings
@@ -19,7 +15,7 @@ import yaml
 @dataclass
 class Config:
     time_step: float = None           # sampling step of the data (ns); required
-    pairs: str = 'regular'            # how training pairs are made (mltiming.pairs): regular, A1, or a registered one
+    pairs: str = 'regular'            # how training pairs are made (mltiming.pairs): regular or A1
     # Crop and pair delays: None (default) measures them on each detector's training pulses
     # (preprocessing.window_from_singles); values (ns) override
     threshold: float = 0.1            # crop reference: crossing of this fraction of the maximum
@@ -28,7 +24,7 @@ class Config:
     max_delay_ns: float = None        # max random delay of each pair member
     baseline_samples: int = None      # baseline samples at the start of each record (None: the first 40 ns, ending
                                       # 8 ns before the edge); for records with a short pre-trigger
-    model_type: str = 'CNN'           # mltiming.models: CNN, MLPWAVE, MLP, KAN, or a registered one
+    model_type: str = 'CNN'           # mltiming.models: CNN, MLPWAVE, MLP or KAN
     seed: int = 42
     batch_size: int = 32
     epochs: int = 750
@@ -38,7 +34,6 @@ class Config:
     ctr_every: int = None             # mltiming train: the CTR on the held-out test coincidences every this many
                                       # epochs (the knee); needs two detectors or more
     settings: dict = field(default_factory = dict)   # given own settings of model types and pair generators
-    plugins: list = field(default_factory = list)    # imported before the config is checked (absolute paths, modules)
 
     @property
     def before(self):
@@ -64,7 +59,7 @@ class Config:
         return {k: self.settings.get(k, v) for k, v in spec.settings.items()}
 
 
-FIELDS = {f.name: f.type for f in fields(Config) if f.name not in ('settings', 'plugins')}
+FIELDS = {f.name: f.type for f in fields(Config) if f.name != 'settings'}
 POSITIVE = ('time_step', 'epochs', 'patience', 'batch_size', 'learning_rate', 'ctr_every', 'before_ns', 'after_ns', 'max_delay_ns', 'baseline_samples', 'gate_fwhm',
             'n_events', 'n_train', 'n_val')
 FRACTION = ('threshold',)                # strictly between 0 and 1 (of the pulse maximum)
@@ -89,7 +84,7 @@ def components(cfg):
 
 
 def declared_settings():
-    """{name: default} of the settings any registered model type or pair generator declares."""
+    """{name: default} of the settings any model type or pair generator declares."""
     from .models import MODELS
     from .pairs import PAIRS
     out = {}
@@ -133,40 +128,12 @@ def typed(name, value, kind, where = ''):
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-# Plugins
-# ----------------------------------------------------------------------------------------------------------------------
-_LOADED = {}
-
-
-def load_plugins(plugins, base = '.'):
-    """Import each plugin (a .py file, relative to `base`, or a module name) once. Returns their absolute paths or
-    module names, as Config.plugins keeps them."""
-    out = []
-    for p in typed('plugins', plugins, list) or []:
-        p = typed('plugins entry', p, str)
-        if p.endswith('.py'):
-            path = os.path.abspath(os.path.join(base, os.path.expanduser(p)))
-            if path not in _LOADED:
-                if not os.path.isfile(path):
-                    raise FileNotFoundError(f'plugin {p}: no file {path}')
-                spec = importlib.util.spec_from_file_location(f'mltiming_plugin_{len(_LOADED)}', path)
-                module = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(module)
-                _LOADED[path] = module
-            out.append(path)
-        else:
-            importlib.import_module(p)
-            out.append(p)
-    return out
-
-
-# ----------------------------------------------------------------------------------------------------------------------
 # Training config
 # ----------------------------------------------------------------------------------------------------------------------
 def load_config(path = None, **overrides):
     """Config from the defaults, then the training settings of the experiment file at `path` (if given; its dataset
-    keys are load_experiment's), then the keyword overrides (None values are ignored). Plugins are imported first; then every key is checked: unknown keys, wrong types or ranges, unknown model
-    types or pair generators, and what their own check finds, raise ValueError. A setting of another model type or
+    keys are load_experiment's), then the keyword overrides (None values are ignored). Every key is checked:
+    unknown keys, wrong types or ranges, unknown model types or pair generators, and what their own check finds, raise ValueError. A setting of another model type or
     pair generator given a non-default value is ignored with a warning."""
     values = {}
     where = f'{path}: ' if path else ''
@@ -177,8 +144,6 @@ def load_config(path = None, **overrides):
             raise ValueError(f'{where}expected a mapping of settings')
         values.update({k: v for k, v in loaded.items() if k not in DATASET_KEYS})     # the data's: load_experiment
     values.update({k: v for k, v in overrides.items() if v is not None})
-    base = os.path.dirname(os.path.abspath(path)) if path else '.'
-    plugins = load_plugins(values.pop('plugins', None) or [], base)
     declared = declared_settings()
     settings = dict(values.pop('settings', None) or {})
     for k in list(values):
@@ -187,14 +152,14 @@ def load_config(path = None, **overrides):
     unknown = sorted(set(values) - set(FIELDS))
     if unknown:
         raise ValueError(f"{where}unknown config key(s): {', '.join(unknown)}. Known: "
-                         f"{', '.join(sorted(set(FIELDS) | set(declared) | set(DATASET_KEYS) | {'plugins'}))}.")
+                         f"{', '.join(sorted(set(FIELDS) | set(declared) | set(DATASET_KEYS)))}.")
     for k, v in values.items():
         values[k] = check_range(k, typed(k, v, FIELDS[k], where), where)
     for k, v in settings.items():
         default = declared.get(k)
         if default is not None and not isinstance(default, (list, tuple)):
             settings[k] = typed(k, v, float if isinstance(default, float) else type(default), where)
-    cfg = Config(**values, settings = settings, plugins = plugins)
+    cfg = Config(**values, settings = settings)
     for spec in components(cfg):
         spec.check(cfg)
     warn_unused_settings(settings, components(cfg), where)
@@ -236,8 +201,7 @@ def load_experiment(path):
     where = f'{path}: '
     if raw.get('pairs') is None:
         raise ValueError(f'{where}`pairs` is required: regular (each pulse paired with itself) or A1 (each copy also '
-                         'with its own rise-time stretch and baseline noise), or a pair generator '
-                         'a plugin registers')
+                         'with its own rise-time stretch and baseline noise)')
     if not raw.get('detectors'):
         raise ValueError(f'{where}`detectors` is required: the channel of each detector, {{A: 0, B: 1}}')
     cfg = load_config(path)

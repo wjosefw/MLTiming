@@ -156,7 +156,7 @@ def save_checkpoint(model, metadata, path):
 
 def build_metadata(cfg, before, after, max_delay, window = None, params = None, detectors = None):
     """The checkpoint metadata of a model trained with config cfg: what build_model and inference need (model type
-    and its settings, crop, time step, feature normalisation, plugins) and how it was trained (the pair generator and
+    and its settings, crop, time step, feature normalisation) and how it was trained (the pair generator and
     its settings). What the pair generator measures (Pairs.fit) is added to it by train_model."""
     model, pairs = components(cfg)
     return {
@@ -174,7 +174,6 @@ def build_metadata(cfg, before, after, max_delay, window = None, params = None, 
         'baseline_noise': window['noise_sd'] if window is not None else None,
         'normalization_params_min': params[0].tolist() if params is not None else None,
         'normalization_params_max': params[1].tolist() if params is not None else None,
-        'plugins': cfg.plugins,
         'detectors': detectors,
         'shared': detectors is not None and len(detectors) > 1,
         'seed': cfg.seed,
@@ -241,8 +240,6 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     train, val, params = pair_features(train, val, cfg)
     metadata = build_metadata(cfg, before, after, max_delay, window, params, detectors)
     metadata.update(extra)
-    # plugin files relative to the checkpoint: they move together (inference.load_checkpoint)
-    metadata['plugins'] = [os.path.relpath(p, os.path.abspath(output_dir)) if p.endswith('.py') else p for p in cfg.plugins]
 
     train_loader = make_loader(train, y_train, batch_size = cfg.batch_size, shuffle = True)
     val_loader = make_loader(val, y_val, batch_size = len(val), shuffle = False)

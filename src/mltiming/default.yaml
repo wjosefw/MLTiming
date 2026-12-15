@@ -16,7 +16,7 @@ pairs: null               # required: how the training pairs are made
                           #   A1       regular pairs whose members also get their own rise-time stretch and their own
                           #            baseline noise, redrawn every epoch, measured on each detector's singles; needs
                           #            more baseline before the pulses than the crop is long
-                          # (or a pair generator a plugin registers). Changing it needs no new `mltiming prepare`.
+                          # Changing it needs no new `mltiming prepare`.
 baseline_samples: null    # samples of baseline at the start of each record, where the noise is measured. Left empty:
                           # the first 40 ns, ending 8 ns before the edge (needs >= 10 samples). Set it for records
                           # with a short pre-trigger.
@@ -56,6 +56,3 @@ learning_rate: 1.0e-5
 ctr_every: null           # every this many epochs (e.g. 25), mltiming train times each detector's held-out test
                           # coincidences and draws the CTR against epoch (models/figures/<model>_ctr_epochs.png):
                           # where it stops improving or turns (the knee). Needs two detectors or more. Default: off
-
-# Python files (relative to this file) or modules that add model types or pair generators
-plugins: []
