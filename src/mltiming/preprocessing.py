@@ -136,7 +136,8 @@ def baseline_end(pulses, time_step, threshold = 0.1, baseline_samples = None):
     """
     How many samples at the start of each record (N, M) are baseline: `baseline_samples` if given (the
     config's, for records with a short pre-trigger), else the first 40 ns, ending at least 8 ns before
-    the median threshold crossing so that no rising edge enters it (at least 10 samples).
+    the median threshold crossing so that no rising edge enters it (at least 10 samples). How much baseline a
+    record has depends on the dataset (its pre-trigger): usually 40 ns, but not always.
     """
     crossings = threshold_crossing(np.atleast_2d(pulses), threshold)
     if not np.isfinite(crossings).any():

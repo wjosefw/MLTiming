@@ -18,7 +18,8 @@ pairs: null               # required: how the training pairs are made
                           #            more baseline before the pulses than the crop is long
                           # Changing it needs no new `mltiming prepare`.
 baseline_samples: null    # samples of baseline at the start of each record, where the noise is measured. Left empty:
-                          # the first 40 ns, ending 8 ns before the edge (needs >= 10 samples). Set it for records
+                          # the first 40 ns, ending 8 ns before the edge (needs >= 10 samples). How much baseline
+                          # a record has depends on the dataset: usually 40 ns, not always. Set it for records
                           # with a short pre-trigger.
 
 # Energy gate and splits (mltiming prepare). Coincidences: events with two detectors in their gates. The first n_train

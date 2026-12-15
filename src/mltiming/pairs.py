@@ -82,7 +82,7 @@ class A1Pairs(Pairs):
         self.rng = np.random.default_rng(cfg.seed)
         self.draws = {}
         print(f"{self.label}: A1 pivot {100 * s['pivot_lo']:.2f} % ({K_SIGMA:g} x baseline sd) - "
-              f"{100 * s['pivot_hi']:.0f} %; stretch {100 * s['stretch']:.2f} % (spread of the rise from "
+              f"{100 * s['pivot_hi']:.2f} %; stretch {100 * s['stretch']:.2f} % (spread of the rise from "
               f"{100 * s['pivot_lo']:.2f} % to {100 * s['window_level']:.1f} %, where the crop ends on average over the "
               "delays); noise: segments of the detector's own baselines", flush = True)
         return {'a1': {k: v for k, v in s.items() if k != 'stretch_info'} | {

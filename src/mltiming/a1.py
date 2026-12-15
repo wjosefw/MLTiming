@@ -14,7 +14,8 @@ validation loss then follows the timing, and long training does not turn the CTR
 
 Every setting is measured on the detector's own training singles (a1_settings):
   pivot range   lowest: K x baseline sd (preprocessing.NOISE_SIGMAS, K = 3); highest: DELAY_LEVEL (5 %, the timing
-                level where the most-delayed copy's view of the edge ends), drawn uniformly per member and epoch
+                level where the most-delayed copy's view of the edge ends) or the lowest, if that is higher (the
+                max-delay rule, window_from_singles); drawn uniformly per member and epoch
   stretch       robust relative spread of the rise time from the lowest pivot to the level the crop reaches
                 (visible_stretch, raw)
   noise         segments of each record's baseline (preprocessing.baseline_end), the NOISY_BASELINES-th percentile
@@ -89,7 +90,7 @@ def a1_settings(x, after, delay, ts, threshold=0.1, k_sigma=K_SIGMA, baseline_sa
     sd = baseline_noise(x, ts, threshold, baseline_samples)
     hi, vis = window_level(x, after, delay, ts, threshold)
     st = visible_stretch(x, k_sigma * sd, hi, sd, ts)
-    return dict(sd=sd, pivot_lo=k_sigma * sd, pivot_hi=DELAY_LEVEL, window_level=hi, visible_ns=vis,
+    return dict(sd=sd, pivot_lo=k_sigma * sd, pivot_hi=max(DELAY_LEVEL, k_sigma * sd), window_level=hi, visible_ns=vis,
                 stretch=st['raw'], stretch_info=st)
 
 
@@ -182,7 +183,7 @@ def plot_a1(x, settings, pairs, labels, before, ts, threshold, name, path, n_pai
     a, b = fig.subplots(1, 2)
     a.plot(k * ts, med, color='k', lw=1.5, label='Median pulse')
     a.axhspan(settings['pivot_lo'], settings['pivot_hi'], color='C2', alpha=0.3,
-              label=f"Pivot range {100 * settings['pivot_lo']:.2f} - {100 * settings['pivot_hi']:.0f} %")
+              label=f"Pivot range {100 * settings['pivot_lo']:.2f} - {100 * settings['pivot_hi']:.2f} %")
     a.axhline(settings['window_level'], color='C1', ls='--', lw=1,
               label=f"Crop end, mean over the delays {100 * settings['window_level']:.1f} %")
     a.axhline(threshold, color='gray', ls=':', lw=1, label=f'Threshold {100 * threshold:g} %')

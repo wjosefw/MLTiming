@@ -19,7 +19,8 @@ class Config:
     after_ns: float = None            # kept after it
     max_delay_ns: float = None        # max random delay of each pair member
     baseline_samples: int = None      # baseline samples at the start of each record (None: the first 40 ns, ending
-                                      # 8 ns before the edge); for records with a short pre-trigger
+                                      # 8 ns before the edge); for records with a short pre-trigger (how much
+                                      # baseline a record has depends on the dataset: usually 40 ns, not always)
     model_type: str = 'CNN'           # mltiming.models: CNN, MLPWAVE, MLP or KAN
     num_neurons: int = 16             # MLP / MLPWAVE hidden layer width
     moments_order: int = 3            # MLP / KAN inputs

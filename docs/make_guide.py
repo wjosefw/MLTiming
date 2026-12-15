@@ -100,8 +100,9 @@ S += [P('4. Your data', 'h1'),
                'whose pulses look negative or whose baseline is not at zero (its median further from zero than 3 '
                'times its noise sd); ' + M('train') + ' checks the same on the baseline it measures.',
                '<b>Baseline at the start of each record.</b> The noise is measured on the first 40 ns, ending 8 ns '
-               'before the edge (at least 10 samples). With a shorter pre-trigger, set ' + M('baseline_samples') +
-               '.',
+               'before the edge (at least 10 samples). How much baseline a record has depends on the dataset (its '
+               'pre-trigger): usually 40 ns, but not always. With a shorter pre-trigger, set ' +
+               M('baseline_samples') + '.',
                '<b>The sampling step</b> goes in the experiment file (' + M('time_step') + ', ns). A model only times '
                'data sampled at the step it was trained at.'])]
 
@@ -268,7 +269,8 @@ S += [P('10. Regular or A1 pairs', 'h1'),
               'validation loss follows the CTR, so ' + M('patience') + ' is a stopping rule']],
             [0.1, 0.48, 0.42]),
       P('A1 measures every setting on each detector\'s own training pulses and stores it in the checkpoint: the pivot '
-        'range (3 baseline standard deviations to 5 % of the maximum), the stretch (the spread of the rise time over '
+        'range (3 baseline standard deviations to 5 % of the maximum, or to the noise point if that is higher, as '
+        'for the delays), the stretch (the spread of the rise time over '
         'the part of the edge the crop sees) and the noise segments (the 5 % noisiest baselines left out). It needs '
         'more baseline before the pulses than the crop is long.')]
 

@@ -47,6 +47,14 @@ def test_A1_needs_a_baseline_longer_than_the_crop(tmp_path):
                     device=torch.device('cpu'))
 
 
+def test_A1_pivot_range_ends_at_the_noise_point_if_that_is_higher():
+    x = make_pulses(400, onset=2, noise=0.02, seed=1)          # 3 sd = 6 %, above the 5 % timing level
+    s = A1.a1_settings(x, after=5, delay=1.0, ts=0.2)
+    assert s['pivot_lo'] > 0.05 and s['pivot_hi'] == s['pivot_lo']
+    quiet = A1.a1_settings(make_pulses(400, onset=2, seed=1), after=5, delay=1.0, ts=0.2)
+    assert quiet['pivot_lo'] < 0.05 and quiet['pivot_hi'] == 0.05
+
+
 def test_experiment_with_A1_pairs(tmp_path):
     """mltiming prepare / train / infer with pairs: A1; regular pairs on the same prepared data."""
     np.save(tmp_path / 'run.npy', np.stack([np.random.default_rng(0).uniform(0.6, 1.4, 3000)[:, None] * c
