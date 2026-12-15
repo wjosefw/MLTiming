@@ -12,7 +12,10 @@ out: prepared             # required: where everything is written (relative to t
 time_step: null           # required: sampling step of the data (ns)
 detectors: null           # required: the channel of each detector, {name: channel}, e.g. {A: 0, B: 1}
 pairs: null               # required: how the training pairs are made
-                          #   virtual  each pulse paired with itself, each copy delayed at random
+                          #   virtual  each pulse paired with itself, each copy delayed at random (the paper's)
+                          #   a1       virtual pairs whose members also get their own rise-time stretch and their own
+                          #            baseline noise, redrawn every epoch, measured on each detector's singles; needs
+                          #            more baseline before the pulses than the crop is long
                           # (or a pair generator a plugin registers). Changing it needs no new `mltiming prepare`.
 baseline_samples: null    # samples of baseline at the start of each record, where the noise is measured. Left empty:
                           # the first 40 ns, ending 8 ns before the edge (needs >= 10 samples). Set it for records
@@ -46,7 +49,9 @@ kan_architecture: [3, 5, 1, 1]
 # Training
 seed: 42
 batch_size: 32
-epochs: 750
+epochs: 750               # the most epochs; raising it and running `mltiming train` again continues the run
+patience: null            # stop once the validation loss has not reached a new minimum for this many epochs, and
+                          # keep the weights of its lowest (e.g. 100). Default: every epoch, the last one kept
 learning_rate: 1.0e-5
 ctr_every: null           # every this many epochs (e.g. 25), mltiming train times each detector's held-out test
                           # coincidences and draws the CTR against epoch (models/figures/<model>_ctr_epochs.png):

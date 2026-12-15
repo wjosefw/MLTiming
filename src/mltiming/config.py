@@ -19,7 +19,7 @@ import yaml
 @dataclass
 class Config:
     time_step: float = None           # sampling step of the data (ns); required
-    pairs: str = 'virtual'            # how training pairs are made (mltiming.pairs): virtual, or a registered one
+    pairs: str = 'virtual'            # how training pairs are made (mltiming.pairs): virtual, a1, or a registered one
     # Crop and pair delays: None (default) measures them on each detector's training pulses
     # (preprocessing.window_from_singles); values (ns) override
     threshold: float = 0.1            # crop reference: crossing of this fraction of the maximum
@@ -32,6 +32,8 @@ class Config:
     seed: int = 42
     batch_size: int = 32
     epochs: int = 750
+    patience: int = None              # stop once the validation loss has not reached a new minimum for this many
+                                      # epochs, keeping the weights of its lowest (None: every epoch, the last kept)
     learning_rate: float = 1e-5
     ctr_every: int = None             # mltiming train: the CTR on the held-out test coincidences every this many
                                       # epochs (the knee); needs two detectors or more
@@ -63,7 +65,7 @@ class Config:
 
 
 FIELDS = {f.name: f.type for f in fields(Config) if f.name not in ('settings', 'plugins')}
-POSITIVE = ('time_step', 'epochs', 'batch_size', 'learning_rate', 'ctr_every', 'before_ns', 'after_ns', 'max_delay_ns', 'baseline_samples', 'gate_fwhm',
+POSITIVE = ('time_step', 'epochs', 'patience', 'batch_size', 'learning_rate', 'ctr_every', 'before_ns', 'after_ns', 'max_delay_ns', 'baseline_samples', 'gate_fwhm',
             'n_events', 'n_train', 'n_val')
 FRACTION = ('threshold',)                # strictly between 0 and 1 (of the pulse maximum)
 

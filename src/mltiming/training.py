@@ -2,9 +2,12 @@
 members of a pair matches their known time difference. A virtual pair is two delayed copies of one
 pulse.
 
-A finished run can be continued: train_model saves, besides the checkpoint, the state of the run (optimizer, random
-generators, losses; <name>_state.pt), and a later call with more epochs and otherwise the same settings and pulses
-continues from it, giving the model one uninterrupted run would."""
+Training runs for config.epochs, or, with config.patience, stops earlier once the validation loss has not reached a new
+minimum for that many epochs; the checkpoint then holds the weights of the epoch with the lowest validation loss.
+
+A run can be continued: train_model saves, besides the checkpoint, the state of the run (optimizer, random
+generators, losses; <name>_state.pt), and a later call with more epochs (or more patience) and otherwise the same
+settings and pulses continues from it, giving the model one uninterrupted run would."""
 import dataclasses
 import hashlib
 import json
@@ -64,20 +67,22 @@ def plot_loss(train_loss, val_loss, path):
     fig.savefig(path)
 
 
-def train_loop(model, optimizer, train_loader, val_loader, epochs, device = None,
-               loss_plot = None, log_every = 10, redraw = None, on_epoch = None, start = 0, history = None):
+def train_loop(model, optimizer, train_loader, val_loader, epochs, device = None, loss_plot = None, log_every = 10,
+               redraw = None, on_epoch = None, patience = None, start = 0, history = None):
     """
     Pairwise training of any model of models.build_model. Each batch holds pairs (B, F, 2) and
     labels (B, 1): the model times each member, the loss compares the difference with the label.
 
-    loss_plot: optional path the loss curves are saved to every log_every epochs. redraw: optional function returning a new training
-    loader, called before every epoch after the first (pairs drawn again every epoch). on_epoch: optional function
-    called with the epoch number (from 1) at the end of every epoch, the model in eval mode. start, history: to
-    continue a run, the epochs done and their train_loss and val_loss (model, optimizer and random states restored
-    by the caller).
+    loss_plot: optional path the loss curves are saved to every log_every epochs. redraw: optional function returning
+    a new training loader, called before every epoch after the first (pairs drawn again every epoch). on_epoch:
+    optional function called with the epoch number (from 1) and whether it is the last, at the end of every epoch,
+    the model in eval mode. patience: stop once the validation loss has not reached a new minimum for this many epochs
+    (None: run every epoch). start, history: to continue a run, the epochs done and the history it returned (model,
+    optimizer and random states restored by the caller).
 
-    Returns a dict of numpy arrays: train_loss (epochs,), val_loss (epochs,), val_predictions (N_val, 2) of the
-    last epoch.
+    Returns a dict: train_loss, val_loss (numpy, one per epoch run), val_predictions (N_val, 2) of the last epoch,
+    best_epoch (from 1: the lowest validation loss), best_state (its weights, on the CPU) and best_val_predictions,
+    stopped (True if patience ended it).
     """
     device = device or default_device()
     model.to(device)
@@ -85,9 +90,13 @@ def train_loop(model, optimizer, train_loader, val_loader, epochs, device = None
 
     train_loss = np.zeros(epochs)
     val_loss = np.zeros(epochs)
+    best = {'epoch': 0, 'state': None, 'predictions': None}
     if start:
         train_loss[:start], val_loss[:start] = history['train_loss'][:start], history['val_loss'][:start]
+        best = {'epoch': history['best_epoch'], 'state': history['best_state'],
+                'predictions': history['best_val_predictions']}
     val_predictions = torch.zeros((len(val_loader.dataset), 2), device = device)
+    stopped, epoch = False, start - 1
 
     for epoch in range(start, epochs):
         if redraw is not None and epoch > 0:
@@ -114,17 +123,27 @@ def train_loop(model, optimizer, train_loader, val_loader, epochs, device = None
                 val_predictions[start_idx:start_idx + len(v0), 1] = v1.squeeze(-1)
                 start_idx += len(v0)
             val_loss[epoch] = running / max(1, len(val_loader))
+        if best['epoch'] == 0 or val_loss[epoch] < val_loss[best['epoch'] - 1]:
+            best = {'epoch': epoch + 1, 'state': {k: v.detach().cpu().clone() for k, v in model.state_dict().items()},
+                    'predictions': val_predictions.cpu().numpy()}
+        stopped = patience is not None and epoch + 1 - best['epoch'] >= patience and epoch + 1 < epochs
         if on_epoch is not None:
-            on_epoch(epoch + 1)
+            on_epoch(epoch + 1, stopped or epoch + 1 == epochs)
 
-        if epoch % log_every == 0 or epoch == epochs - 1:
+        if epoch % log_every == 0 or epoch == epochs - 1 or stopped:
             print(f'Epoch {epoch + 1}/{epochs}: loss train {train_loss[epoch]:.6f}, val {val_loss[epoch]:.6f}', flush = True)
             if loss_plot is not None:
                 plot_loss(train_loss[:epoch + 1], val_loss[:epoch + 1], loss_plot)
+        if stopped:
+            print(f"Stopped at epoch {epoch + 1}: no lower validation loss in {patience} epochs (lowest at epoch "
+                  f"{best['epoch']})", flush = True)
+            break
 
     print(f'Training time {time.time() - t0:.1f} s')
-    history = dict(train_loss = train_loss, val_loss = val_loss, val_predictions = val_predictions.cpu().numpy())
-    return history
+    n = epoch + 1
+    return dict(train_loss = train_loss[:n], val_loss = val_loss[:n], val_predictions = val_predictions.cpu().numpy(),
+                best_epoch = best['epoch'], best_state = best['state'], best_val_predictions = best['predictions'],
+                stopped = stopped)
 
 
 def save_checkpoint(model, metadata, path):
@@ -160,6 +179,7 @@ def build_metadata(cfg, before, after, max_delay, window = None, params = None, 
         'shared': detectors is not None and len(detectors) > 1,
         'seed': cfg.seed,
         'epochs': cfg.epochs,
+        'patience': cfg.patience,
     }
 
 
@@ -180,11 +200,15 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     preprocessing.window_from_singles on train_pulses (for a shared model: on all its detectors' pulses). The pair
     generator then measures what it needs on train_pulses (Pairs.fit).
 
+    Stopping: after config.epochs, or, with config.patience, once the validation loss has not reached a new minimum
+    for that many epochs. With patience the checkpoint holds the weights of the epoch with the lowest validation
+    loss (metadata 'saved_epoch'; 'epochs' is the epochs run), without it those of the last epoch.
+
     Continuing a run: the state of every run is saved to output_dir/name_state.pt (saved_run). If one is there that
-    stopped before config.epochs, with the same settings otherwise, the same detectors and the same pulses, training
-    continues from it (the same model as one run of config.epochs, exactly on the CPU); with other settings or pulses
-    that is refused (delete the state to train from scratch). With fewer or as many epochs as it, training starts
-    again.
+    ended before this config would (fewer epochs, or less patience than it had used), with the same settings
+    otherwise, the same detectors and the same pulses, training continues from it (the same model as one run, exactly
+    on the CPU); with other settings or pulses that is refused (delete the state to train from scratch). A run this
+    config would have ended too starts again.
 
     Steps: check_training_pulses, crop_window, the pair generator (fit, draw), pair_features, build_metadata,
     saved_run, train_loop, save_trained, save_run. Saves output_dir/name.pt, name.json and name_state.pt, and
@@ -204,7 +228,8 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     before, after, max_delay, window = crop_window(train_pulses, cfg, name)
 
     # Pairs (pairs.py): measured on the training pulses, then drawn for training and validation
-    generator = pair_cls(cfg, before, after, max_delay, name)
+    device = device or default_device()
+    generator = pair_cls(cfg, before, after, max_delay, name, device)
     extra = generator.fit(train_pulses)
     train, y_train = generator.draw(train_pulses, 'train')
     val, y_val = generator.draw(val_pulses, 'val')
@@ -221,7 +246,6 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
 
     train_loader = make_loader(train, y_train, batch_size = cfg.batch_size, shuffle = True)
     val_loader = make_loader(val, y_val, batch_size = len(val), shuffle = False)
-    device = device or default_device()
     model = build_model(metadata).to(device)
     print(f'{cfg.model_type}: {count_parameters(model)} parameters')
     optimizer = torch.optim.AdamW(model.parameters(), lr = cfg.learning_rate)
@@ -233,7 +257,7 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     state_path = os.path.join(output_dir, f'{name}_state.pt')
     times_path = os.path.join(output_dir, f'{name}_test_times.npz')
     run = run_identity(cfg, detectors, train_pulses, val_pulses)
-    saved = saved_run(state_path, run, cfg.epochs, name)
+    saved = saved_run(state_path, run, cfg.epochs, cfg.patience, name)
     scored, on_epoch = test_timer(model, metadata, test_pulses if cfg.ctr_every else None, cfg.ctr_every, cfg.epochs,
                                   device, scored = saved_test_times(times_path, saved) if saved else None)
     if saved:                                   # last, after everything above has drawn its random numbers
@@ -242,9 +266,16 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
         set_random_state(saved['random'])
     history = train_loop(model, optimizer, train_loader, val_loader, cfg.epochs, device = device,
                          loss_plot = os.path.join(figures_dir, f'{name}_loss.png'), log_every = log_every,
-                         redraw = redraw if generator.redraw else None, on_epoch = on_epoch,
+                         redraw = redraw if generator.redraw else None, on_epoch = on_epoch, patience = cfg.patience,
                          start = saved['epoch'] if saved else 0, history = saved['history'] if saved else None)
     rng = random_state()                        # at the end of the last epoch: where a continued run starts
+    last = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+    metadata['epochs'] = len(history['train_loss'])
+    metadata['saved_epoch'] = metadata['epochs']
+    if cfg.patience is not None:                # the epoch with the lowest validation loss
+        model.load_state_dict(history['best_state'])
+        history['val_predictions'] = history['best_val_predictions']
+        metadata['saved_epoch'] = history['best_epoch']
     save_trained(model, metadata, history, y_val, name, output_dir, figures_dir)
     if scored is None:
         if os.path.exists(times_path):            # from an earlier training of this model: not these weights
@@ -254,7 +285,7 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
         history['test_times'] = {k: np.array(v, np.float32) for k, v in scored['times'].items()}
         np.savez(times_path, epochs = history['test_epochs'], **history['test_times'])
         print('Saved', times_path)
-    save_run(state_path, model, optimizer, rng, run, history, cfg.epochs, scored['epochs'] if scored else [])
+    save_run(state_path, last, optimizer, rng, run, history, scored['epochs'] if scored else [])
     return model, metadata, history
 
 
@@ -274,8 +305,8 @@ def test_timer(model, metadata, test_pulses, every, epochs, device, scored = Non
     if set(scored['times']) != set(inputs):
         raise ValueError(f"the test times saved are of {sorted(scored['times'])}, the test pulses of {sorted(inputs)}")
 
-    def on_epoch(epoch):
-        if epoch % every and epoch != epochs:
+    def on_epoch(epoch, last = False):
+        if epoch % every and not last:
             return
         scored['epochs'].append(epoch)
         for k, x in inputs.items():
@@ -342,9 +373,9 @@ def save_trained(model, metadata, history, y_val, name, output_dir, figures_dir)
 # Continuing a run
 # ----------------------------------------------------------------------------------------------------------------------
 def run_identity(cfg, detectors, train_pulses, val_pulses):
-    """What a continued run must share with the saved one: every setting but epochs, the detectors, and the training
-    and validation pulses (a SHA-1 of them)."""
-    settings = {k: v for k, v in dataclasses.asdict(cfg).items() if k != 'epochs'}
+    """What a continued run must share with the saved one: every setting but epochs and patience, the detectors, and
+    the training and validation pulses (a SHA-1 of them)."""
+    settings = {k: v for k, v in dataclasses.asdict(cfg).items() if k not in ('epochs', 'patience')}
     digest = hashlib.sha1()
     for x in (train_pulses, val_pulses):
         x = np.ascontiguousarray(x, dtype = np.float32)
@@ -354,13 +385,14 @@ def run_identity(cfg, detectors, train_pulses, val_pulses):
                                  default = str))
 
 
-def saved_run(path, run, epochs, name = 'model'):
-    """The state at `path` (save_run) to continue, if it stopped before `epochs`; None if there is none, or it reached
-    `epochs` already (training starts again). ValueError if it was a run of other settings, detectors or pulses."""
+def saved_run(path, run, epochs, patience, name = 'model'):
+    """The state at `path` (save_run) to continue, if this run would go on from where it ended: before `epochs`, and,
+    with `patience`, fewer than `patience` epochs after its lowest validation loss. None if there is none, or it would
+    have ended there too (training starts again). ValueError if it was a run of other settings, detectors or pulses."""
     if not os.path.isfile(path):
         return None
     state = torch.load(path, map_location = 'cpu', weights_only = False)
-    if state['epoch'] >= epochs:
+    if state['epoch'] >= epochs or (patience is not None and state['epoch'] - state['history']['best_epoch'] >= patience):
         return None
     differ = [k for k in sorted(set(run['settings']) | set(state['run']['settings']))
               if run['settings'].get(k) != state['run']['settings'].get(k)]
@@ -369,7 +401,7 @@ def saved_run(path, run, epochs, name = 'model'):
         what = ', '.join(f"{k} ({state['run']['settings'].get(k)!r} there, {run['settings'].get(k)!r} now)"
                          if k in run['settings'] or k in state['run']['settings'] else
                          ('the training or validation pulses' if k == 'pulses' else k) for k in differ)
-        raise ValueError(f"{name}: epochs {epochs} would continue the run saved to epoch {state['epoch']} in {path}, "
+        raise ValueError(f"{name}: this would continue the run saved at epoch {state['epoch']} in {path}, "
                          f'but these differ: {what}. Set them back to continue it, or delete {path} to train from '
                          'scratch.')
     print(f"{name}: continuing the saved run from epoch {state['epoch']} to {epochs}", flush = True)
@@ -405,12 +437,13 @@ def set_random_state(state):
         torch.cuda.set_rng_state_all(state['cuda'])
 
 
-def save_run(path, model, optimizer, rng, run, history, epoch, test_epochs):
-    """The state of a run at the end of `epoch`, to `path` (written whole, then moved into place): model, optimizer,
-    random generators (`rng`, random_state), losses, and the epochs whose test times were scored (they stay in the
-    run's _test_times.npz)."""
-    state = {'epoch': epoch, 'run': run, 'model': model.state_dict(), 'optimizer': optimizer.state_dict(),
-             'random': rng, 'history': {k: history[k][:epoch] for k in ('train_loss', 'val_loss')},
+def save_run(path, weights, optimizer, rng, run, history, test_epochs):
+    """The state of a run at the end of its last epoch, to `path` (written whole, then moved into place): the last
+    weights, optimizer, random generators (`rng`, random_state), losses and the lowest-validation-loss epoch
+    (train_loop's history), and the epochs whose test times were scored (they stay in the run's _test_times.npz)."""
+    keep = ('train_loss', 'val_loss', 'best_epoch', 'best_state', 'best_val_predictions')
+    state = {'epoch': len(history['train_loss']), 'run': run, 'model': weights, 'optimizer': optimizer.state_dict(),
+             'random': rng, 'history': {k: history[k] for k in keep},
              'test_epochs': [int(e) for e in test_epochs], 'mltiming_version': __version__}
     torch.save(state, path + '.tmp')
     os.replace(path + '.tmp', path)

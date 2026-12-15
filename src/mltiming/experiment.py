@@ -160,6 +160,13 @@ def table(results):
     return '\n'.join(lines)
 
 
+def trained(meta):
+    """How long a checkpoint was trained: 'N epochs', or with patience the epoch kept (lowest validation loss)."""
+    if meta.get('patience') is None:
+        return f"{meta['epochs']} epochs"
+    return f"epoch {meta['saved_epoch']} of {meta['epochs']} (lowest val loss, patience {meta['patience']})"
+
+
 def infer(path, data=None, output=None, device=None):
     """`mltiming infer`: the CTR table of the experiment file at `path` (module docstring), or, with `data`, the
     timestamps of new data. Returns the results."""
@@ -175,7 +182,7 @@ def infer(path, data=None, output=None, device=None):
     models = load_models(exp, cfg, info['detectors'], device)
     ref = R.reference(exp['out'])
     method = f'{cfg.model_type}, {cfg.pairs} pairs'
-    settings = {d: f"{m[1]['epochs']} epochs, window {m[1]['before_samples']} + {m[1]['after_samples']} samples, "
+    settings = {d: f"{trained(m[1])}, window {m[1]['before_samples']} + {m[1]['after_samples']} samples, "
                    f"delays to {m[1]['max_delay_ns']:.3g} ns" for d, m in models.items()}
     results = {}
     for pair, t in info['test'].items():

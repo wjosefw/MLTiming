@@ -40,6 +40,8 @@ S += [P('1. What it does', 'h1'),
                '<b>Three commands</b>: ' + M('prepare') + ' (the data → each detector\'s training singles and each '
                'pair\'s test coincidences), ' + M('train') + ' (one model per detector), ' + M('infer') +
                ' (the CTR of LED, CFD and the network).',
+               '<b>Virtual or A1 pairs.</b> The copy is the pulse itself (virtual, the paper\'s), or each copy '
+               'also gets its own rise-time stretch and baseline noise (A1, section 10).',
                '<b>Four networks</b>: a CNN and an MLP on the cropped waveform (' + M('CNN') + ', ' + M('MLPWAVE') +
                '), an MLP and a KAN on its moments (' + M('MLP') + ', ' + M('KAN') + '). More can be added as '
                'plug-ins.']),
@@ -111,7 +113,7 @@ data: run.npy                 # the array (N, M, C)
 out: prepared                 # where everything is written
 time_step: 0.2                # sampling step, ns
 detectors: {A: 0, B: 1}       # the channel of each detector
-pairs: virtual                # how the training pairs are made
+pairs: virtual                # virtual or a1: how the training pairs are made
 
 n_train: 15000                # training singles per detector
 n_val: 5000                   # validation singles per detector
@@ -127,7 +129,8 @@ max_delay_ns: null
 baseline_samples: null        # samples of baseline per record (short pre-trigger only)
 
 model_type: CNN               # CNN, MLPWAVE, MLP, KAN
-epochs: 750
+epochs: 750                   # the most epochs
+patience: null                # stop when the val loss has not improved for this many epochs
 batch_size: 32
 learning_rate: 1.0e-5
 seed: 42
@@ -190,11 +193,15 @@ S += [P('8. train: the crop, the pairs and the network', 'h1'),
                '25 epochs and ' + M('figures/&lt;model_type&gt;_&lt;pairs&gt;_ctr_epochs.png') + ' shows the CTR against '
                'epoch, with LED and CFD once ' + M('infer') + ' has run: where training stops improving (the knee). '
                'Training itself is unchanged.',
-               '<b>Training further.</b> Raise ' + M('epochs') + ' and run ' + M('train') + ' again: it continues '
-               'from where the last run stopped (' + M('&lt;name&gt;_state.pt') + ': optimizer, random generators, '
-               'losses) and gives the model one run of that many epochs would. Every other setting and the prepared '
-               'data must be unchanged (' + M('train') + ' refuses otherwise; delete the ' + M('_state.pt') +
-               ' file to train from scratch). With fewer or as many epochs as before, training starts again.'])]
+               '<b>When it stops.</b> After ' + M('epochs') + ', keeping the last weights; or, with ' +
+               M('patience: 100') + ', once the validation loss has not reached a new minimum for 100 epochs, keeping '
+               'the weights of its lowest epoch (' + M('infer') + ' says which).',
+               '<b>Training further.</b> Raise ' + M('epochs') + ' (or ' + M('patience') + ', for a run patience '
+               'stopped) and run ' + M('train') + ' again: it continues from where the last run ended (' +
+               M('&lt;name&gt;_state.pt') + ': optimizer, random generators, losses) and gives the model one run '
+               'with those settings would. Every other setting and the prepared data must be unchanged (' +
+               M('train') + ' refuses otherwise; delete the ' + M('_state.pt') + ' file to train from scratch). A run '
+               'the new settings would have ended too trains again from the start.'])]
 
 # ----------------------------------------------------------------------------------------------------------------
 S += [P('9. infer: the CTR table', 'h1'),
@@ -235,7 +242,24 @@ mltiming infer experiment.yaml --data new.npy --output times.npz  # and every de
         'crosses the threshold gets NaN.')]
 
 # ----------------------------------------------------------------------------------------------------------------
-S += [H('10. From Python', code('''
+S += [P('10. Virtual or A1 pairs', 'h1'),
+      P('Both are chosen with ' + M('pairs') + ', on the same prepared data and with the same training settings; '
+        'their models are kept side by side (' + M('CNN_virtual_A') + ', ' + M('CNN_a1_A') + ').'),
+      table([['pairs', 'Each pair member', 'The loss'],
+             ['virtual', 'the pulse itself, delayed by a random whole number of samples', 'cannot see noise the '
+              'network amplifies (both members carry the same noise); trained long, the CTR can turn back up while '
+              'the loss keeps falling'],
+             ['a1', 'also its own rise-time stretch about a random pivot on the foot (the label stays exact below '
+              'it) and its own segment of real baseline noise; new pairs every epoch', 'charges noise jitter on the '
+              'foot and stretch error higher up, as a real coincidence does; on the data tried so far the '
+              'validation loss follows the CTR, so ' + M('patience') + ' is a stopping rule']],
+            [0.1, 0.48, 0.42]),
+      P('A1 measures every setting on each detector\'s own training pulses and stores it in the checkpoint: the pivot '
+        'range (3 baseline standard deviations to 5 % of the maximum), the stretch (the spread of the rise time over '
+        'the part of the edge the crop sees) and the noise segments (the 5 % noisiest baselines left out). It needs '
+        'more baseline before the pulses than the crop is long.')]
+
+S += [H('11. From Python', code('''
 import numpy as np
 from mltiming.config import Config
 from mltiming.preprocessing import normalize_by_max
@@ -260,7 +284,7 @@ print(f'CTR {1000 * fit.fwhm:.1f} ps')
                M('notebooks/quickstart.ipynb') + ' goes through these steps on synthetic data, with plots of the crop '
                'and the pairs, and the LED / CFD comparison.'])]
 
-S += [P('11. Adding a model type or a way of making pairs', 'h1'),
+S += [P('12. Adding a model type or a way of making pairs', 'h1'),
       P('Both are plug-ins in a Python file listed under ' + M('plugins') + ' (relative to the experiment file; '
         'module names work too). Their names are then accepted as ' + M('model_type') + ' and ' + M('pairs') +
         ', and their settings as keys of the experiment file, checked like any other.'),
@@ -282,7 +306,7 @@ bias: false               # one of its own settings
         M('src/mltiming/models.py') + ' and ' + M('pairs.py') + ' hold the built-in ones as examples.')]
 
 # ----------------------------------------------------------------------------------------------------------------
-S += [P('12. Running times', 'h1'),
+S += [P('13. Running times', 'h1'),
       table([['Run', 'Time'],
              ['Synthetic example, CPU: prepare (40,000 events)', 'about 2 s'],
              ['Synthetic example, CPU: train (2 detectors × 3,000 singles, 40 epochs)', 'about 35 s'],
@@ -290,9 +314,9 @@ S += [P('12. Running times', 'h1'),
              ['Paper data, GPU: train one CNN (500 epochs)', '10–12 min per detector']],
             [0.7, 0.3])]
 
-S += [H('13. Common problems',
+S += [H('14. Common problems',
       table([['Message or symptom', 'Cause and fix'],
-             ['`pairs` / `detectors` is required', 'Add ' + M('pairs') + ' (virtual) and ' + M('detectors') +
+             ['`pairs` / `detectors` is required', 'Add ' + M('pairs') + ' (virtual or a1) and ' + M('detectors') +
               ' (the channels, section 6) to the experiment file.'],
              ['unknown config key(s): …', 'A misspelt key; the message names it and lists the known ones.'],
              ['the pulses look negative / the records do not start near zero', 'Flip the sign, subtract each '
@@ -306,9 +330,11 @@ S += [H('13. Common problems',
               M('mltiming prepare') + ' again.'],
              ['Only N pre-trigger samples before the rising edges', 'A short pre-trigger: set ' +
               M('baseline_samples') + ' to the samples of baseline at the start of each record.'],
-             ['epochs … would continue the run saved to epoch …, but these differ', 'More epochs continue a '
-              'saved run, which needs the other settings and data unchanged: set them back, or delete the named ' +
+             ['this would continue the run saved at epoch …, but these differ', 'More epochs continue a '
+              'saved run (so does more patience), which needs the other settings and data unchanged: set them back, or delete the named ' +
               M('_state.pt') + ' to train from scratch.'],
+             ['The baseline before the edges … is not longer than the crop', M('pairs: a1') + ' cuts its noise '
+              'segments from the baseline: record more pre-trigger, or use virtual pairs.'],
              ['A CTR marked * in results.md', 'The times sit on the sampling grid: usually too few epochs.']],
             [0.4, 0.6]))]
 

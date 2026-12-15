@@ -120,6 +120,41 @@ def test_a_run_continues_where_it_stopped(tmp_path):
     assert h3['test_epochs'].tolist() == [2, 4, 6]
 
 
+def test_patience_stops_and_keeps_the_lowest_validation_loss(tmp_path):
+    """With patience, training stops once the validation loss has not reached a new minimum for that many epochs, and
+    the checkpoint holds the weights of its lowest epoch."""
+    from mltiming.experiment import trained
+    train, val = make_pulses(300, seed = 1, onset = 2), make_pulses(100, seed = 2, onset = 2)
+    cfg = Config(time_step = 0.2, epochs = 40, patience = 3, learning_rate = 1e-3)
+    model, meta, h = train_model(train, val, cfg, name = 'm', output_dir = str(tmp_path), device = torch.device('cpu'))
+    assert h['stopped'] and meta['epochs'] == len(h['val_loss']) < 40
+    assert meta['saved_epoch'] == h['best_epoch'] == np.argmin(h['val_loss']) + 1 == meta['epochs'] - 3
+    for k, v in model.state_dict().items():
+        assert torch.equal(v, h['best_state'][k])
+    test = make_pulses(50, seed = 3, onset = 2)
+    np.testing.assert_array_equal(predict(str(tmp_path / 'm'), test), predict((model, meta), test))
+    assert trained(meta) == f"epoch {meta['saved_epoch']} of {meta['epochs']} (lowest val loss, patience 3)"
+
+
+def test_patience_and_continuing_a_run(tmp_path):
+    """A run with patience continued from fewer epochs stops where one run does; raising the patience continues a
+    stopped run as one run with that patience would."""
+    train, val = make_pulses(300, seed = 1, onset = 2), make_pulses(100, seed = 2, onset = 2)
+    kw = dict(name = 'm', device = torch.device('cpu'))
+    cfg = lambda epochs, patience: Config(time_step = 0.2, epochs = epochs, patience = patience, learning_rate = 1e-3)
+    one, m1, _ = train_model(train, val, cfg(40, 3), output_dir = str(tmp_path / 'one'), **kw)
+    train_model(train, val, cfg(5, 3), output_dir = str(tmp_path / 'two'), **kw)
+    two, m2, _ = train_model(train, val, cfg(40, 3), output_dir = str(tmp_path / 'two'), **kw)
+    assert (m1['epochs'], m1['saved_epoch']) == (m2['epochs'], m2['saved_epoch'])
+    for a, b in zip(one.state_dict().values(), two.state_dict().values()):
+        assert torch.equal(a, b)
+    more, m3, _ = train_model(train, val, cfg(40, 8), output_dir = str(tmp_path / 'one'), **kw)       # continues
+    straight, m4, _ = train_model(train, val, cfg(40, 8), output_dir = str(tmp_path / 'three'), **kw)
+    assert m3['epochs'] > m1['epochs'] and (m3['epochs'], m3['saved_epoch']) == (m4['epochs'], m4['saved_epoch'])
+    for a, b in zip(more.state_dict().values(), straight.state_dict().values()):
+        assert torch.equal(a, b)
+
+
 def test_pairs_and_pulse_shapes_must_match(tmp_path):
     kw = dict(output_dir = str(tmp_path), figures_dir = str(tmp_path), device = torch.device('cpu'))
     two = np.stack([make_pulses(100), make_pulses(100, seed = 2)], -1)
