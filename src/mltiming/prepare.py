@@ -15,21 +15,18 @@ Steps:
                coincidences (time order, with any other detector) are its training singles and the next n_val its
                validation singles; every other coincidence of a pair is that pair's test set. Events with one
                detector alone in its gate are not used (with one detector: its training and validation are the
-               first events in its gate, and there is no test set). Real pairs: a detector is (timed channel, copy),
-               gated on the timed one.
+               first events in its gate, and there is no test set).
   5. pulses    normalised by mltiming's normalize_by_max; pulses with no crossing of `threshold`
                (mltiming's crop reference) are dropped.
 
-Output (`out:`): {detector}_train.npz, {detector}_val.npz ((N, M), or (N, M, 2) [timed, copy] for detectors given as
-[timed, copy]), test_{a}_{b}.npz per detector pair (N, M, 2) with the two detectors' timed channels (a's, then b's),
-each with its `time_step`, energy.png
+Output (`out:`): {detector}_train.npz, {detector}_val.npz (N, M), test_{a}_{b}.npz per detector pair (N, M, 2) with
+the two detectors' channels (a's, then b's), each with its `time_step`, energy.png
 (spectra, photopeak fits, gates) and info.json (every setting as used, the photopeaks, the counts).
 
 Its keys of the experiment file (`data`, `out`, `time_step`, `pairs` and `detectors` are required; the training
 settings are mltiming.config's):
   data, out, time_step (ns), pairs (how training pairs are made; prepare does not depend on it)
-  detectors           {name: channel} or {name: [timed, copy]}; channels from 0. The same prepared data serve
-                      virtual and real pairs (virtual pairs ignore the copy; real pairs need it)
+  detectors           {name: channel}; channels from 0
   gate                {name: [lo, hi]} (default: measured)
   gate_fwhm           measured gate width in photopeak FWHM (default 1.0)
   photopeak_search    {name: [lo, hi]}: where to look for the photopeak (default: the highest-energy clear peak)
@@ -160,7 +157,7 @@ def load_dataset(path):
                pairs=train.pairs)
     x = open_events(cfg['data'])
     nch = x.shape[2]
-    cfg['detectors'] = detector_channels(nch, False, cfg['detectors'], f"{cfg['data']}: ")     # the channels exist
+    cfg['detectors'] = detector_channels(nch, cfg['detectors'], f"{cfg['data']}: ")     # the channels exist
     for key in ('gate', 'photopeak_search'):
         v = cfg.get(key)
         if v is not None and not isinstance(v, dict):
@@ -204,14 +201,6 @@ def check_input(x, chans, n=2000, baseline_samples=None):
                              'MLTiming expects positive pulses. Flip their sign first.')
 
 
-def timed(ch):
-    return ch[0] if isinstance(ch, list) else ch
-
-
-def channels(ch):
-    return ch if isinstance(ch, list) else [ch]
-
-
 def prepare(cfg, x, figure=True):
     """Prepare the dataset of a load_dataset'ed cfg from its events x. Writes cfg['out'] (module docstring) and returns
     the info dict."""
@@ -221,11 +210,11 @@ def prepare(cfg, x, figure=True):
         x = x[:cfg['n_events']]
     n = len(x)
     dets = cfg['detectors']
-    check_input(x, sorted({c for ch in dets.values() for c in channels(ch)}), baseline_samples=cfg.get('baseline_samples'))
+    check_input(x, sorted(set(dets.values())), baseline_samples=cfg.get('baseline_samples'))
 
-    # Energies of the timed channels, in blocks
-    tch = [timed(ch) for ch in dets.values()]
-    E = np.concatenate([energies(np.asarray(x[i:i + CHUNK][:, :, tch]))
+    # Energies, in blocks
+    chans = list(dets.values())
+    E = np.concatenate([energies(np.asarray(x[i:i + CHUNK][:, :, chans]))
                         for i in range(0, n, CHUNK)])
     E = {d: E[:, k] for k, d in enumerate(dets)}
 
@@ -280,10 +269,9 @@ def prepare(cfg, x, figure=True):
                              f'{nt + nv}{" and a test set" if pairs else ""}: lower n_train and n_val, or use more events.')
         used[d] = np.zeros(n, bool)
         used[d][idx[:nt + nv]] = True
-        tr, dropped_tr = load(idx[:nt], channels(ch))
-        va, dropped_va = load(idx[nt:nt + nv], channels(ch))
-        if not isinstance(ch, list):
-            tr, va = tr[:, :, 0], va[:, :, 0]
+        tr, dropped_tr = load(idx[:nt], [ch])
+        va, dropped_va = load(idx[nt:nt + nv], [ch])
+        tr, va = tr[:, :, 0], va[:, :, 0]
         save(os.path.join(out, f'{d}_train.npz'), tr)
         save(os.path.join(out, f'{d}_val.npz'), va)
         info[d] = dict(train=len(tr), val=len(va), dropped_no_crossing=dropped_tr + dropped_va)
@@ -294,7 +282,7 @@ def prepare(cfg, x, figure=True):
         if len(idx) == 0:
             raise ValueError(f'{a} - {b}: every coincidence is a training or validation single of {a} or {b}: lower '
                              'n_train and n_val, or use more events.')
-        chs = [timed(dets[a]), timed(dets[b])]           # the networks time one channel: copies are for training
+        chs = [dets[a], dets[b]]
         test, dropped = load(idx, chs)
         file = f'test_{a}_{b}.npz'
         save(os.path.join(out, file), test)

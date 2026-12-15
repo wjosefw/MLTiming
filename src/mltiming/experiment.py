@@ -70,7 +70,7 @@ def train(path, device=None):
 
 
 def held_out(exp, info, detector):
-    """{pair: the detector's timed pulses in the held-out (odd-numbered) test coincidences of that pair}."""
+    """{pair: the detector's pulses in the held-out (odd-numbered) test coincidences of that pair}."""
     out = {}
     for pair, t in info['test'].items():
         if detector in t['detectors']:
@@ -216,9 +216,9 @@ def infer_new(exp, cfg, info, data, output, device):
     from .preprocessing import normalize_by_max
     dets = info['detectors']
     x = P.open_events(data)
-    P.check_input(x, sorted({c for ch in dets.values() for c in P.channels(ch)}), baseline_samples=cfg.baseline_samples)
+    P.check_input(x, sorted(set(dets.values())), baseline_samples=cfg.baseline_samples)
     models = load_models(exp, cfg, dets, device)
-    times = {d: predict(models[d], normalize_by_max(np.asarray(x[:, :, P.timed(ch)], np.float32)), device=device,
+    times = {d: predict(models[d], normalize_by_max(np.asarray(x[:, :, ch], np.float32)), device=device,
                         time_step=cfg.time_step) for d, ch in dets.items()}
     print(f'{data}: {len(x)} events')
     for pair in info.get('test', {}).values():

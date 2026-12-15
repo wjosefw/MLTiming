@@ -78,39 +78,21 @@ def test_prepare_two_detectors(coincidences, tmp_path):
     assert set(json.load(open(out / 'info.json'))) >= {'gate', 'photopeak', 'test', 'ch0', 'ch1'}
 
 
-def test_real_pairs_layout(tmp_path):
-    rng = np.random.default_rng(3)
-    n = 5000
-    a, b = spectrum(n, rng), spectrum(n, rng)
-    s = rng.integers(0, 10**6)
-    x = np.stack([pulses(a, np.random.default_rng(s)), pulses(a, np.random.default_rng(s), delay=5),
-                  pulses(b, rng), pulses(b, rng, delay=5)], -1)
-    np.save(tmp_path / 'run.npy', x)
-    cfg, ev = P.load_dataset(write_yaml(tmp_path, data='run.npy', out='out', time_step=0.2,
-                                       detectors={'A': [0, 1], 'B': [2, 3]}, n_train=500, n_val=100))
-    info = P.prepare(cfg, ev, figure=False)
-    assert np.load(tmp_path / 'out' / 'A_train.npz')['data'].shape == (500, M, 2)
-    t = info['test']['A - B']
-    assert np.load(tmp_path / 'out' / 'test_A_B.npz')['data'].shape[1:] == (M, 2) and t['channels'] == [0, 2]
-
-
 def test_detectors_say_what_the_channels_are(tmp_path):
-    """`detectors` is required and alone says what the channels are; pairs only how training uses them."""
+    """`detectors` is required and alone says what the channels are, one channel each."""
     x = np.zeros((10, M, 4), np.float32)
     np.save(tmp_path / 'four.npy', x)
     base = dict(data='four.npy', out='out', time_step=0.2)
     det = lambda **k: P.load_dataset(write_yaml(tmp_path, **base, **k))[0]['detectors']
     with pytest.raises(ValueError, match='`detectors` is required'):
         det()
-    both = {'A': [0, 1], 'B': [2, 3]}
-    assert det(detectors=both) == det(detectors=both, pairs='real', copy_delay_ns=1.0) == both
-    assert det(detectors={'A': [1, 0]}, pairs='real', copy_delay_ns=1.0) == {'A': [1, 0]}
-    with pytest.raises(ValueError, match='recorded copy'):
-        det(pairs='real', copy_delay_ns=1.0, detectors={'A': 0, 'B': 2})
-    with pytest.raises(ValueError, match='all single channels, or all'):
-        det(detectors={'A': 0, 'B': [2, 3]})
+    assert det(detectors={'A': 3, 'B': 0}) == {'A': 3, 'B': 0}
+    with pytest.raises(ValueError, match='a detector is one channel'):
+        det(detectors={'A': [0, 1], 'B': [2, 3]})
+    with pytest.raises(ValueError, match='channel 4 does not exist'):
+        det(detectors={'A': 4})
     with pytest.raises(ValueError, match='`gate` names ch1, not detectors'):
-        det(detectors={'ch0': [0, 1]}, gate={'ch0': [0, 1], 'ch1': [0, 1]})
+        det(detectors={'ch0': 0}, gate={'ch0': [0, 1], 'ch1': [0, 1]})
     with pytest.raises(ValueError, match='`photopeak_search` names B'):
         det(detectors={'A': 0}, photopeak_search={'B': [0, 1]})
 

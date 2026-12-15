@@ -83,8 +83,8 @@ def test_commands_in_order(tmp_path):
         main(['infer', path])
     with pytest.raises(SystemExit, match='prepared at 0.2 ns'):
         main(['train', write_yaml(tmp_path, **{**BASE, 'time_step': 0.4})])
-    with pytest.raises(SystemExit, match='real pairs need each detector'):
-        main(['train', write_yaml(tmp_path, **{**BASE, 'pairs': 'real', 'copy_delay_ns': 1.0})])
+    with pytest.raises(SystemExit, match='pairs must be one of'):
+        main(['train', write_yaml(tmp_path, **{**BASE, 'pairs': 'real'})])
     with pytest.raises(SystemExit, match='prepared for the detectors'):
         main(['train', write_yaml(tmp_path, **{**BASE, 'detectors': {'B': 1, 'A': 0}})])
     with pytest.raises(SystemExit, match='`detectors` is required'):
@@ -111,32 +111,6 @@ def test_every_detector_pair(tmp_path):
     assert all(f'## {p} (' in md for p in res)
 
 
-def test_real_pairs(tmp_path):
-    """Each detector recorded twice, the copy 1 ns later with its own noise: real pairs train on both records and
-    time the timed channel."""
-    rng = np.random.default_rng(2)
-    n = 4000
-    t0 = 60 + rng.uniform(0, 20, n)
-    chans = []
-    for _ in range(2):
-        amp, t = spectrum(n, rng)[:, None], t0 + rng.normal(0, SIGMA / TS, n)
-        chans += [amp * pulses(t, rng), amp * pulses(t + 1.0 / TS, rng)]
-    np.save(tmp_path / 'run.npy', np.stack(chans, -1).astype(np.float32))
-    base = {**BASE, 'n_train': 300, 'n_val': 100, 'detectors': {'A': [0, 1], 'B': [2, 3]}, 'pairs': 'real'}
-    with pytest.raises(SystemExit, match='1 values for 2 detector'):
-        path = write_yaml(tmp_path, **base, copy_delay_ns=[1.0])
-        run(['prepare', path], ['train', path])
-    path = write_yaml(tmp_path, **base, copy_delay_ns=[1.0, 1.0])
-    run(['train', path], ['infer', path])
-    meta = json.load(open(tmp_path / 'out' / 'models' / 'CNN_real_B.json'))
-    assert meta['pairs'] == 'real' and meta['copy_delay_ns'] == 1.0
-    res = json.load(open(tmp_path / 'out' / 'results.json'))['A - B']
-    assert res['methods'][2]['method'] == 'CNN, real pairs'
-    assert res['methods'][0]['ctr_held_out'] == pytest.approx(333, rel=0.15)       # the timed channels
-    run(['train', write_yaml(tmp_path, **{**base, 'pairs': 'virtual'})], ['infer', write_yaml(tmp_path, **{**base, 'pairs': 'virtual'})])
-    assert (tmp_path / 'out' / 'models' / 'CNN_virtual_A.pt').exists()          # the same prepared data, no prepare
-
-
 def test_ctr_every_epoch(tmp_path):
     """ctr_every: the held-out test coincidences timed during training, the CTR curve written; training unchanged, the
     last epoch's CTR the one infer reports; one detector refused before training."""
@@ -155,6 +129,10 @@ def test_ctr_every_epoch(tmp_path):
     res = json.load(open(tmp_path / 'out' / 'results.json'))['ch0 - ch1']['methods'][2]
     assert curve['epochs'] == [2, 4, 5] and curve['ctr'][-1] == pytest.approx(res['ctr_held_out'], abs=0.05)
     assert (models / 'figures' / 'CNN_virtual_ctr_epochs.png').exists()
+    path = write_yaml(tmp_path, **{**BASE, 'epochs': 7, 'ctr_every': 2})          # more epochs: the run continues
+    run(['train', path])
+    assert np.load(models / 'CNN_virtual_ch0_test_times.npz')['epochs'].tolist() == [2, 4, 5, 6, 7]
+    assert json.load(open(models / 'CNN_virtual_ctr_epochs.json'))['ch0 - ch1']['epochs'] == [2, 4, 5, 6, 7]
     run(['train', write_yaml(tmp_path, **{**BASE, 'epochs': 5})])                 # trained again without: no stale times
     assert not (models / 'CNN_virtual_ch0_test_times.npz').exists()
 

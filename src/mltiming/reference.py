@@ -2,7 +2,7 @@
 same coincidences.
 
 Reads `out/info.json` and each detector pair's test coincidences `out/test_{a}_{b}.npz` (mltiming prepare's output)
-and times them on each detector's timed channel with the package's classical methods:
+and times them on each detector's channel with the package's classical methods:
   LED  mltiming.traditional.leading_edge_time at one level for both detectors, LED_LEVELS (fractions of the maximum:
        the pulses are max-normalised, so this is a constant-fraction leading edge)
   CFD  mltiming.traditional.cfd_time, one (fraction, delay) for both detectors over CFD_FRACTIONS x whole-sample
@@ -145,7 +145,7 @@ def plot(results, tofs, path):
 
 
 def test_set(out, t):
-    """A pair's test coincidences (N, M, 2): its two detectors' timed channels."""
+    """A pair's test coincidences (N, M, 2): its two detectors' channels."""
     x = np.load(os.path.join(out, t['file']))['data']
     if x.ndim != 3 or x.shape[2] != 2:
         raise ValueError(f"{out}: prepared by an older mltiming (test sets with copies): run `mltiming prepare` again")

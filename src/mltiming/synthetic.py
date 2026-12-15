@@ -36,19 +36,6 @@ def make_pulses(n, m = 200, time_step = 0.2, rise = 1.0, decay = 20.0, noise = 0
     return normalize_by_max(pulses.astype(np.float32))
 
 
-def make_copies(n, m = 200, time_step = 0.2, delay_ns = 1.13, rise = 1.0, decay = 20.0, noise = 0.003, seed = 0):
-    """Real-pair records (N, M, 2): each pulse (as make_pulses) recorded twice, the copy `delay_ns` later (any value,
-    not only whole samples), each record with its own white noise."""
-    rng = np.random.default_rng(seed)
-    t = np.arange(m) * time_step
-    t0 = rng.uniform(20, 30, n)
-    records = []
-    for d in (0.0, delay_ns):
-        dt = np.clip(t[None, :] - t0[:, None] - d, 0, None)
-        records.append(_shape(dt, rise, decay, 1) + noise * rng.standard_normal((n, m)))
-    return normalize_by_max(np.stack(records, axis = -1).astype(np.float32))
-
-
 def make_coincidences(n, sigma_ns = 0.1, m = 200, time_step = 0.2, seed = 0, **shape):
     """Coincidences of two detectors (N, M, 2): one random start per event, each detector's pulse (make_pulses,
     `shape` its keywords) delayed by its own Gaussian jitter of sd `sigma_ns`. The CTR of perfect timing is then

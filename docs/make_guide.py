@@ -40,8 +40,6 @@ S += [P('1. What it does', 'h1'),
                '<b>Three commands</b>: ' + M('prepare') + ' (the data → each detector\'s training singles and each '
                'pair\'s test coincidences), ' + M('train') + ' (one model per detector), ' + M('infer') +
                ' (the CTR of LED, CFD and the network).',
-               '<b>Virtual or real pairs.</b> The copy is the pulse itself (virtual), or a second recording of it, '
-               'e.g. the signal split through a cable (real).',
                '<b>Four networks</b>: a CNN and an MLP on the cropped waveform (' + M('CNN') + ', ' + M('MLPWAVE') +
                '), an MLP and a KAN on its moments (' + M('MLP') + ', ' + M('KAN') + '). More can be added as '
                'plug-ins.']),
@@ -112,8 +110,8 @@ S += [P('5. The experiment file', 'h1'),
 data: run.npy                 # the array (N, M, C)
 out: prepared                 # where everything is written
 time_step: 0.2                # sampling step, ns
-detectors: {A: 0, B: 1}       # the channel of each detector, or {A: [0, 1], ...}: [timed, copy]
-pairs: virtual                # virtual or real: how the training pairs are made
+detectors: {A: 0, B: 1}       # the channel of each detector
+pairs: virtual                # how the training pairs are made
 
 n_train: 15000                # training singles per detector
 n_val: 5000                   # validation singles per detector
@@ -137,22 +135,15 @@ ctr_every: null               # CTR against epoch every this many epochs (sectio
 plugins: []                   # Python files or modules that add model types or pair generators
 '''),
       P('The own settings of the model types (' + M('num_neurons') + ', ' + M('moments_order') + ', ' +
-        M('normalization_method') + ', ' + M('kan_architecture') + ') and of real pairs (' + M('copy_delay_ns') +
-        ') go in the same file; ' + M('mltiming config') + ' lists them all.')]
+        M('normalization_method') + ', ' + M('kan_architecture') + ') go in the same file; ' + M('mltiming config') +
+        ' lists them all.')]
 
 # ----------------------------------------------------------------------------------------------------------------
 S += [P('6. Which channels are which detector', 'h1'),
       P(M('detectors') + ' is required and is the one place that says what the channels are: the channel of each '
-        'detector, or its timed channel and recorded copy. ' + M('pairs') + ' only says how training uses them.'),
-      table([['detectors', 'pairs: virtual', 'pairs: real'],
-             [M('{A: 0}'), 'one detector (no test set)', 'refused: no copy'],
-             [M('{A: 0, B: 1}'), 'two detectors; test A − B', 'refused: no copies'],
-             [M('{A: [0, 1], B: [2, 3]}'), 'two detectors, the copies ignored; test A − B',
-              'two detectors with their copies; test A − B']],
-            [0.26, 0.37, 0.37]),
-      P('The same prepared data serve both: ' + M('pairs') + ' can change without a new ' + M('prepare') +
-        ', so virtual and real pairs are compared on the same singles and test coincidences. Changing ' +
-        M('detectors') + ' needs ' + M('prepare') + ' again (' + M('train') + ' says so).')]
+        'detector, ' + M('{A: 0, B: 1}') + '. One detector, ' + M('{A: 0}') + ', trains but has no test set. ' +
+        M('pairs') + ' only says how training uses them, so it can change without a new ' + M('prepare') +
+        '. Changing ' + M('detectors') + ' needs ' + M('prepare') + ' again (' + M('train') + ' says so).')]
 
 # ----------------------------------------------------------------------------------------------------------------
 S += [P('7. prepare: energy, gate and splits', 'h1'),
@@ -198,7 +189,12 @@ S += [P('8. train: the crop, the pairs and the network', 'h1'),
                'With ' + M('ctr_every: 25') + ' (two detectors or more), the held-out test coincidences are timed every '
                '25 epochs and ' + M('figures/&lt;model_type&gt;_&lt;pairs&gt;_ctr_epochs.png') + ' shows the CTR against '
                'epoch, with LED and CFD once ' + M('infer') + ' has run: where training stops improving (the knee). '
-               'Training itself is unchanged.'])]
+               'Training itself is unchanged.',
+               '<b>Training further.</b> Raise ' + M('epochs') + ' and run ' + M('train') + ' again: it continues '
+               'from where the last run stopped (' + M('&lt;name&gt;_state.pt') + ': optimizer, random generators, '
+               'losses) and gives the model one run of that many epochs would. Every other setting and the prepared '
+               'data must be unchanged (' + M('train') + ' refuses otherwise; delete the ' + M('_state.pt') +
+               ' file to train from scratch). With fewer or as many epochs as before, training starts again.'])]
 
 # ----------------------------------------------------------------------------------------------------------------
 S += [P('9. infer: the CTR table', 'h1'),
@@ -239,37 +235,7 @@ mltiming infer experiment.yaml --data new.npy --output times.npz  # and every de
         'crosses the threshold gets NaN.')]
 
 # ----------------------------------------------------------------------------------------------------------------
-S += [P('10. Virtual or real pairs', 'h1'),
-      P('Every training pair is a pulse and a copy of it, each delayed by its own random whole number of samples; '
-        'the label is the time difference of the two. The two kinds differ only in the copy.'),
-      table([['pairs', 'The copy', 'Needs'],
-             ['virtual', 'the pulse itself. Both members carry the same noise, so the loss cannot see noise the '
-              'network amplifies', 'one record per detector'],
-             ['real', 'a second recording of the pulse (e.g. the signal split into two digitiser channels with a '
-              'cable between them): its own electronic noise, a fixed delay', 'each detector as [timed, copy] '
-              'channels, and ' + M('copy_delay_ns')]],
-            [0.12, 0.6, 0.28]),
-      code('''
-data: run.npy                 # (N, M, 4): two detectors, each split by a cable
-out: prepared
-time_step: 0.2
-detectors: {A: [0, 1], B: [2, 3]}   # [timed, copy]
-pairs: real
-copy_delay_ns: 1.13           # the copy arrives 1.13 ns after the timed channel
-'''),
-      P('Training measures the copy delay at 5, 10 and 20 % of the maximum, stores it in the checkpoint, and warns '
-        'if:'),
-      bullets(['it differs from ' + M('copy_delay_ns') + ' by more than 50 ps: every label would be off by the '
-               'difference (channels and connectors can add their own offset; a wrong channel grouping shows here);',
-               'it changes with the level by more than 20 ps: the copy\'s edge has another shape;',
-               'it is a whole number of samples: both records are sampled at the same phase. A delay away from whole '
-               'and half samples is better.']),
-      P('Real pairs are experimental. On one <sup>22</sup>Na LaBr<sub>3</sub> data set at 0.5 ns (one seed) they '
-        'removed the loss of CTR with long training that virtual pairs showed there, but timed higher on the rising '
-        'edge and gave a worse CTR on clean channels.', 'small')]
-
-# ----------------------------------------------------------------------------------------------------------------
-S += [H('11. From Python', code('''
+S += [H('10. From Python', code('''
 import numpy as np
 from mltiming.config import Config
 from mltiming.preprocessing import normalize_by_max
@@ -294,7 +260,7 @@ print(f'CTR {1000 * fit.fwhm:.1f} ps')
                M('notebooks/quickstart.ipynb') + ' goes through these steps on synthetic data, with plots of the crop '
                'and the pairs, and the LED / CFD comparison.'])]
 
-S += [P('12. Adding a model type or a way of making pairs', 'h1'),
+S += [P('11. Adding a model type or a way of making pairs', 'h1'),
       P('Both are plug-ins in a Python file listed under ' + M('plugins') + ' (relative to the experiment file; '
         'module names work too). Their names are then accepted as ' + M('model_type') + ' and ' + M('pairs') +
         ', and their settings as keys of the experiment file, checked like any other.'),
@@ -304,7 +270,8 @@ S += [P('12. Adding a model type or a way of making pairs', 'h1'),
               ' returning the torch module; register with ' + M('register_model')],
              ['a pair generator', M('mltiming.pairs.Pairs'), M('name') + '; ' + M('draw') + ' (and ' + M('fit') +
               ' if it measures something on the training pulses; ' + M('redraw = True') + ' for new pairs every '
-              'epoch); ' + M('settings') + '; register with ' + M('register_pairs')]],
+              'epoch); ' + M('settings') + '; register with ' + M('register_pairs') + '. For ' + M('train') + ' to continue '
+              'a run exactly, draw from numpy\'s or torch\'s global random state']],
             [0.16, 0.32, 0.52]),
       code('''
 plugins: [linear.py]
@@ -315,7 +282,7 @@ bias: false               # one of its own settings
         M('src/mltiming/models.py') + ' and ' + M('pairs.py') + ' hold the built-in ones as examples.')]
 
 # ----------------------------------------------------------------------------------------------------------------
-S += [P('13. Running times', 'h1'),
+S += [P('12. Running times', 'h1'),
       table([['Run', 'Time'],
              ['Synthetic example, CPU: prepare (40,000 events)', 'about 2 s'],
              ['Synthetic example, CPU: train (2 detectors × 3,000 singles, 40 epochs)', 'about 35 s'],
@@ -323,9 +290,9 @@ S += [P('13. Running times', 'h1'),
              ['Paper data, GPU: train one CNN (500 epochs)', '10–12 min per detector']],
             [0.7, 0.3])]
 
-S += [H('14. Common problems',
+S += [H('13. Common problems',
       table([['Message or symptom', 'Cause and fix'],
-             ['`pairs` / `detectors` is required', 'Add ' + M('pairs') + ' (virtual or real) and ' + M('detectors') +
+             ['`pairs` / `detectors` is required', 'Add ' + M('pairs') + ' (virtual) and ' + M('detectors') +
               ' (the channels, section 6) to the experiment file.'],
              ['unknown config key(s): …', 'A misspelt key; the message names it and lists the known ones.'],
              ['the pulses look negative / the records do not start near zero', 'Flip the sign, subtract each '
@@ -334,15 +301,14 @@ S += [H('14. Common problems',
               ' (where the peak is) or ' + M('gate') + '.'],
              ['… coincidences for n_train + n_val', 'Too few coincidences for the splits and a test set: lower ' +
               M('n_train') + ' and ' + M('n_val') + ', or use more events.'],
-             ['real pairs need each detector\'s recorded copy', M('pairs: real') + ' with single-channel detectors: '
-              'give ' + M('detectors') + ' as {name: [timed, copy]}.'],
              ['prepared for the detectors …', M('detectors') + ' changed: run ' + M('mltiming prepare') + ' again.'],
              ['prepared at 0.2 ns, the file says time_step …', M('time_step') + ' changed: run ' +
               M('mltiming prepare') + ' again.'],
              ['Only N pre-trigger samples before the rising edges', 'A short pre-trigger: set ' +
               M('baseline_samples') + ' to the samples of baseline at the start of each record.'],
-             ['the copy delay given and the one in the data differ', 'Check ' + M('copy_delay_ns') + ', its sign '
-              '(copy after timed is positive), and the channel grouping.'],
+             ['epochs … would continue the run saved to epoch …, but these differ', 'More epochs continue a '
+              'saved run, which needs the other settings and data unchanged: set them back, or delete the named ' +
+              M('_state.pt') + ' to train from scratch.'],
              ['A CTR marked * in results.md', 'The times sit on the sampling grid: usually too few epochs.']],
             [0.4, 0.6]))]
 

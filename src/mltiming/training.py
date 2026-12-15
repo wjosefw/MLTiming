@@ -1,6 +1,12 @@
 """Pairwise training on singles: a model is trained so that the difference of its outputs on the two
 members of a pair matches their known time difference. A virtual pair is two delayed copies of one
-pulse; a real pair is the pulse and its second recording (e.g. through a cable), each delayed further."""
+pulse.
+
+A finished run can be continued: train_model saves, besides the checkpoint, the state of the run (optimizer, random
+generators, losses; <name>_state.pt), and a later call with more epochs and otherwise the same settings and pulses
+continues from it, giving the model one uninterrupted run would."""
+import dataclasses
+import hashlib
 import json
 import os
 import random
@@ -59,27 +65,31 @@ def plot_loss(train_loss, val_loss, path):
 
 
 def train_loop(model, optimizer, train_loader, val_loader, epochs, device = None,
-               loss_plot = None, log_every = 10, redraw = None, on_epoch = None):
+               loss_plot = None, log_every = 10, redraw = None, on_epoch = None, start = 0, history = None):
     """
     Pairwise training of any model of models.build_model. Each batch holds pairs (B, F, 2) and
     labels (B, 1): the model times each member, the loss compares the difference with the label.
 
     loss_plot: optional path the loss curves are saved to every log_every epochs. redraw: optional function returning a new training
     loader, called before every epoch after the first (pairs drawn again every epoch). on_epoch: optional function
-    called with the epoch number (from 1) at the end of every epoch, the model in eval mode.
+    called with the epoch number (from 1) at the end of every epoch, the model in eval mode. start, history: to
+    continue a run, the epochs done and their train_loss and val_loss (model, optimizer and random states restored
+    by the caller).
 
-    Returns a dict of numpy arrays: train_loss (epochs,), val_loss (epochs,), val_predictions
-    (epochs, N_val, 2).
+    Returns a dict of numpy arrays: train_loss (epochs,), val_loss (epochs,), val_predictions (N_val, 2) of the
+    last epoch.
     """
     device = device or default_device()
     model.to(device)
-    start = time.time()
+    t0 = time.time()
 
     train_loss = np.zeros(epochs)
     val_loss = np.zeros(epochs)
-    val_predictions = torch.zeros((epochs, len(val_loader.dataset), 2), device = device)
+    if start:
+        train_loss[:start], val_loss[:start] = history['train_loss'][:start], history['val_loss'][:start]
+    val_predictions = torch.zeros((len(val_loader.dataset), 2), device = device)
 
-    for epoch in range(epochs):
+    for epoch in range(start, epochs):
         if redraw is not None and epoch > 0:
             train_loader = redraw()
         model.train()
@@ -100,8 +110,8 @@ def train_loop(model, optimizer, train_loader, val_loader, epochs, device = None
                 inputs, labels = inputs.to(device), labels.to(device)
                 v0, v1 = model(inputs[..., 0]), model(inputs[..., 1])
                 running += pair_loss(v0, v1, labels).item()
-                val_predictions[epoch, start_idx:start_idx + len(v0), 0] = v0.squeeze(-1)
-                val_predictions[epoch, start_idx:start_idx + len(v0), 1] = v1.squeeze(-1)
+                val_predictions[start_idx:start_idx + len(v0), 0] = v0.squeeze(-1)
+                val_predictions[start_idx:start_idx + len(v0), 1] = v1.squeeze(-1)
                 start_idx += len(v0)
             val_loss[epoch] = running / max(1, len(val_loader))
         if on_epoch is not None:
@@ -112,7 +122,7 @@ def train_loop(model, optimizer, train_loader, val_loader, epochs, device = None
             if loss_plot is not None:
                 plot_loss(train_loss[:epoch + 1], val_loss[:epoch + 1], loss_plot)
 
-    print(f'Training time {time.time() - start:.1f} s')
+    print(f'Training time {time.time() - t0:.1f} s')
     history = dict(train_loss = train_loss, val_loss = val_loss, val_predictions = val_predictions.cpu().numpy())
     return history
 
@@ -158,23 +168,27 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     """
     Train one MLTiming model on singles and save it.
 
-    train_pulses, val_pulses: max-normalised pulses of one detector, or of several detectors concatenated (a
-    model shared by them): (N, M), or [timed, copy] records (N, M, 2), row i the same event. They are first made
-    [timed, copy] records (pairs.Pairs.records): virtual pairs (config.pairs = 'virtual') pair each pulse with
-    itself (a recorded copy is ignored); real pairs ('real') with its recorded copy, so they need (N, M, 2). config: a Config (time_step required; load_config checks it). detectors: labels of the
-    detectors the pulses come from, stored in the metadata. log_every: epochs between progress lines.
+    train_pulses, val_pulses: max-normalised pulses (N, M) of one detector, or of several detectors concatenated (a
+    model shared by them). config: a Config (time_step required; load_config checks it); config.pairs the pair
+    generator (pairs.py). detectors: labels of the detectors the pulses come from, stored in the metadata.
+    log_every: epochs between progress lines.
     test_pulses: with config.ctr_every, {label: max-normalised pulses (N, M)} of this detector timed every ctr_every
     epochs and at the last (training is unchanged by it); saved to output_dir/name_test_times.npz (`epochs`, and one
     (epochs, N) array per label), the CTR curve's input (experiment.ctr_curves).
     Pulses that never cross the threshold are left out (with a message); fewer than half crossing is an error.
     The crop and the delays come from the config, or, where it leaves them unset (the default), from
-    preprocessing.window_from_singles on the timed channel of train_pulses (for a shared model: on all its
-    detectors' pulses). The pair generator then measures what it needs on train_pulses (Pairs.fit; real pairs: the
-    copy delay, checked against copy_delay_ns).
+    preprocessing.window_from_singles on train_pulses (for a shared model: on all its detectors' pulses). The pair
+    generator then measures what it needs on train_pulses (Pairs.fit).
+
+    Continuing a run: the state of every run is saved to output_dir/name_state.pt (saved_run). If one is there that
+    stopped before config.epochs, with the same settings otherwise, the same detectors and the same pulses, training
+    continues from it (the same model as one run of config.epochs, exactly on the CPU); with other settings or pulses
+    that is refused (delete the state to train from scratch). With fewer or as many epochs as it, training starts
+    again.
 
     Steps: check_training_pulses, crop_window, the pair generator (fit, draw), pair_features, build_metadata,
-    train_loop, save_trained. Saves output_dir/name.pt and name.json, and figures_dir (default
-    output_dir/figures)/name_{loss,val_delays,val_error}.png.
+    saved_run, train_loop, save_trained, save_run. Saves output_dir/name.pt, name.json and name_state.pt, and
+    figures_dir (default output_dir/figures)/name_{loss,val_delays,val_error}.png.
     Returns (model, metadata, history), history as train_loop's.
     """
     cfg = config or Config()
@@ -187,7 +201,7 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
         raise ValueError('ctr_every needs test pulses to time (train_model test_pulses)')
     train_pulses, val_pulses = check_training_pulses(train_pulses, val_pulses, cfg, name)
     set_seed(cfg.seed)
-    before, after, max_delay, window = crop_window(train_pulses[:, :, 0], cfg, name)
+    before, after, max_delay, window = crop_window(train_pulses, cfg, name)
 
     # Pairs (pairs.py): measured on the training pulses, then drawn for training and validation
     generator = pair_cls(cfg, before, after, max_delay, name)
@@ -207,7 +221,8 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
 
     train_loader = make_loader(train, y_train, batch_size = cfg.batch_size, shuffle = True)
     val_loader = make_loader(val, y_val, batch_size = len(val), shuffle = False)
-    model = build_model(metadata)
+    device = device or default_device()
+    model = build_model(metadata).to(device)
     print(f'{cfg.model_type}: {count_parameters(model)} parameters')
     optimizer = torch.optim.AdamW(model.parameters(), lr = cfg.learning_rate)
 
@@ -215,14 +230,22 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
         pairs, labels = generator.draw(train_pulses, 'train')
         return make_loader(model_features(pairs, metadata), labels, batch_size = cfg.batch_size, shuffle = True)
     os.makedirs(figures_dir, exist_ok = True)
-    device = device or default_device()
+    state_path = os.path.join(output_dir, f'{name}_state.pt')
+    times_path = os.path.join(output_dir, f'{name}_test_times.npz')
+    run = run_identity(cfg, detectors, train_pulses, val_pulses)
+    saved = saved_run(state_path, run, cfg.epochs, name)
     scored, on_epoch = test_timer(model, metadata, test_pulses if cfg.ctr_every else None, cfg.ctr_every, cfg.epochs,
-                                  device)
+                                  device, scored = saved_test_times(times_path, saved) if saved else None)
+    if saved:                                   # last, after everything above has drawn its random numbers
+        model.load_state_dict(saved['model'])
+        optimizer.load_state_dict(saved['optimizer'])
+        set_random_state(saved['random'])
     history = train_loop(model, optimizer, train_loader, val_loader, cfg.epochs, device = device,
                          loss_plot = os.path.join(figures_dir, f'{name}_loss.png'), log_every = log_every,
-                         redraw = redraw if generator.redraw else None, on_epoch = on_epoch)
+                         redraw = redraw if generator.redraw else None, on_epoch = on_epoch,
+                         start = saved['epoch'] if saved else 0, history = saved['history'] if saved else None)
+    rng = random_state()                        # at the end of the last epoch: where a continued run starts
     save_trained(model, metadata, history, y_val, name, output_dir, figures_dir)
-    times_path = os.path.join(output_dir, f'{name}_test_times.npz')
     if scored is None:
         if os.path.exists(times_path):            # from an earlier training of this model: not these weights
             os.remove(times_path)
@@ -231,13 +254,15 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
         history['test_times'] = {k: np.array(v, np.float32) for k, v in scored['times'].items()}
         np.savez(times_path, epochs = history['test_epochs'], **history['test_times'])
         print('Saved', times_path)
+    save_run(state_path, model, optimizer, rng, run, history, cfg.epochs, scored['epochs'] if scored else [])
     return model, metadata, history
 
 
-def test_timer(model, metadata, test_pulses, every, epochs, device):
+def test_timer(model, metadata, test_pulses, every, epochs, device, scored = None):
     """(scored, on_epoch) for train_loop: on_epoch times test_pulses ({label: (N, M)}) every `every` epochs and at the
-    last, into scored = {'epochs': [...], 'times': {label: [(N,), ...]}}. (None, None) without test pulses. The crops
-    are made once; timing them uses no random numbers, so training is the same with or without it."""
+    last, into scored = {'epochs': [...], 'times': {label: [(N,), ...]}} (`scored`: those of the epochs before, when
+    a run is continued). (None, None) without test pulses. The crops are made once; timing them uses no random
+    numbers, so training is the same with or without it."""
     if not test_pulses:
         return None, None
     from .inference import model_inputs, model_times
@@ -245,7 +270,9 @@ def test_timer(model, metadata, test_pulses, every, epochs, device):
     for k, x in test_pulses.items():
         check_pulses(x, f'test pulses {k}')
         inputs[k] = model_inputs(x, metadata)
-    scored = {'epochs': [], 'times': {k: [] for k in inputs}}
+    scored = scored or {'epochs': [], 'times': {k: [] for k in inputs}}
+    if set(scored['times']) != set(inputs):
+        raise ValueError(f"the test times saved are of {sorted(scored['times'])}, the test pulses of {sorted(inputs)}")
 
     def on_epoch(epoch):
         if epoch % every and epoch != epochs:
@@ -260,28 +287,25 @@ def test_timer(model, metadata, test_pulses, every, epochs, device):
 # The steps of train_model
 # ----------------------------------------------------------------------------------------------------------------------
 def check_training_pulses(train_pulses, val_pulses, cfg, name = 'model'):
-    """The training and validation pulses as [timed, copy] records (N, M, 2) for the config's pair generator
-    (pairs.Pairs.records), positive and max-normalised (data.check_pulses), and without the pulses whose timed record
-    never crosses the threshold (ValueError if fewer than MIN_CROSSING of them cross). Returns (train_pulses,
+    """The training and validation pulses (N, M), positive and max-normalised (data.check_pulses), without the pulses
+    that never cross the threshold (ValueError if fewer than MIN_CROSSING of them cross). Returns (train_pulses,
     val_pulses)."""
-    pair_cls = components(cfg)[1]
     out = []
     for split, x in (('training', train_pulses), ('validation', val_pulses)):
-        x = pair_cls.records(x, f'{name} ({split})')
-        check_pulses(x if pair_cls.recorded_copy else x[:, :, 0], f'{name} ({split})')
-        out.append(_crossing(x, cfg.threshold, f'{name} ({split})'))
+        check_pulses(x, f'{name} ({split})')
+        out.append(_crossing(np.asarray(x), cfg.threshold, f'{name} ({split})'))
     return tuple(out)
 
 
-def crop_window(timed, cfg, name = 'model'):
+def crop_window(pulses, cfg, name = 'model'):
     """The crop (before, after: samples around the edge sample) and the max pair delay (ns): from the config, or,
-    where it leaves them unset, measured on the timed training pulses (preprocessing.window_from_singles); baseline
+    where it leaves them unset, measured on the training pulses (preprocessing.window_from_singles); baseline
     samples are added before the crossing if the model type needs a longer crop (min_points). Returns
     (before, after, max_delay, window), window the measurement (None if the config sets all three)."""
     spec = components(cfg)[0]
     window = None
     if None in (cfg.before_ns, cfg.after_ns, cfg.max_delay_ns):
-        window = window_from_singles(timed, cfg.time_step, cfg.threshold, baseline_samples = cfg.baseline_samples)
+        window = window_from_singles(pulses, cfg.time_step, cfg.threshold, baseline_samples = cfg.baseline_samples)
     before = window['before'] if cfg.before_ns is None else cfg.before
     after = window['after'] if cfg.after_ns is None else cfg.after
     max_delay = window['max_delay_ns'] if cfg.max_delay_ns is None else cfg.max_delay_ns
@@ -308,19 +332,97 @@ def save_trained(model, metadata, history, y_val, name, output_dir, figures_dir)
     validation figures (figures_dir/name_val_{delays,error}.png)."""
     save_checkpoint(model, metadata, os.path.join(output_dir, name))
     print('Saved', os.path.join(output_dir, f'{name}.pt'))
-    pred = history['val_predictions'][-1]
+    pred = history['val_predictions']
     error = (pred[:, 0] - pred[:, 1]) - y_val
     print(f'{name}: validation MAE {np.mean(np.abs(error)):.4f} ns')
     _validation_figures(pred[:, 0] - pred[:, 1], y_val, os.path.join(figures_dir, name))
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Continuing a run
+# ----------------------------------------------------------------------------------------------------------------------
+def run_identity(cfg, detectors, train_pulses, val_pulses):
+    """What a continued run must share with the saved one: every setting but epochs, the detectors, and the training
+    and validation pulses (a SHA-1 of them)."""
+    settings = {k: v for k, v in dataclasses.asdict(cfg).items() if k != 'epochs'}
+    digest = hashlib.sha1()
+    for x in (train_pulses, val_pulses):
+        x = np.ascontiguousarray(x, dtype = np.float32)
+        digest.update(str(x.shape).encode())
+        digest.update(x.tobytes())
+    return json.loads(json.dumps({'settings': settings, 'detectors': detectors, 'pulses': digest.hexdigest()},
+                                 default = str))
+
+
+def saved_run(path, run, epochs, name = 'model'):
+    """The state at `path` (save_run) to continue, if it stopped before `epochs`; None if there is none, or it reached
+    `epochs` already (training starts again). ValueError if it was a run of other settings, detectors or pulses."""
+    if not os.path.isfile(path):
+        return None
+    state = torch.load(path, map_location = 'cpu', weights_only = False)
+    if state['epoch'] >= epochs:
+        return None
+    differ = [k for k in sorted(set(run['settings']) | set(state['run']['settings']))
+              if run['settings'].get(k) != state['run']['settings'].get(k)]
+    differ += [k for k in ('detectors', 'pulses') if run[k] != state['run'][k]]
+    if differ:
+        what = ', '.join(f"{k} ({state['run']['settings'].get(k)!r} there, {run['settings'].get(k)!r} now)"
+                         if k in run['settings'] or k in state['run']['settings'] else
+                         ('the training or validation pulses' if k == 'pulses' else k) for k in differ)
+        raise ValueError(f"{name}: epochs {epochs} would continue the run saved to epoch {state['epoch']} in {path}, "
+                         f'but these differ: {what}. Set them back to continue it, or delete {path} to train from '
+                         'scratch.')
+    print(f"{name}: continuing the saved run from epoch {state['epoch']} to {epochs}", flush = True)
+    return state
+
+
+def saved_test_times(path, state):
+    """The test times scored up to the saved epoch (test_timer's `scored`), from the run's _test_times.npz; None if
+    the run scored none."""
+    if not state['test_epochs']:
+        return None
+    if not os.path.isfile(path):
+        raise ValueError(f"{path}: the test times of the saved run are missing; delete {path.replace('_test_times.npz', '_state.pt')} "
+                         'to train from scratch.')
+    with np.load(path) as f:
+        if f['epochs'].tolist() != state['test_epochs']:
+            raise ValueError(f'{path}: not the test times of the saved run (epochs differ)')
+        return {'epochs': f['epochs'].tolist(),
+                'times': {k: list(f[k]) for k in f.files if k != 'epochs'}}
+
+
+def random_state():
+    """The states of Python's, numpy's and torch's (CPU and CUDA) random generators."""
+    return {'python': random.getstate(), 'numpy': np.random.get_state(), 'torch': torch.get_rng_state(),
+            'cuda': torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None}
+
+
+def set_random_state(state):
+    random.setstate(state['python'])
+    np.random.set_state(state['numpy'])
+    torch.set_rng_state(state['torch'])
+    if state['cuda'] is not None and torch.cuda.is_available() and len(state['cuda']) == torch.cuda.device_count():
+        torch.cuda.set_rng_state_all(state['cuda'])
+
+
+def save_run(path, model, optimizer, rng, run, history, epoch, test_epochs):
+    """The state of a run at the end of `epoch`, to `path` (written whole, then moved into place): model, optimizer,
+    random generators (`rng`, random_state), losses, and the epochs whose test times were scored (they stay in the
+    run's _test_times.npz)."""
+    state = {'epoch': epoch, 'run': run, 'model': model.state_dict(), 'optimizer': optimizer.state_dict(),
+             'random': rng, 'history': {k: history[k][:epoch] for k in ('train_loss', 'val_loss')},
+             'test_epochs': [int(e) for e in test_epochs], 'mltiming_version': __version__}
+    torch.save(state, path + '.tmp')
+    os.replace(path + '.tmp', path)
 
 
 MIN_CROSSING = 0.5   # train_model stops if fewer than this share of the pulses cross the threshold
 
 
 def _crossing(pulses, threshold, name):
-    """The [timed, copy] records whose timed record crosses `threshold` on a rising edge; the others (no pulse,
-    pile-up, a clipped record) are left out with a message. ValueError if fewer than MIN_CROSSING of them cross."""
-    ok = np.isfinite(threshold_crossing(pulses[:, :, 0], threshold))
+    """The pulses that cross `threshold` on a rising edge; the others (no pulse, pile-up, a clipped record) are left
+    out with a message. ValueError if fewer than MIN_CROSSING of them cross."""
+    ok = np.isfinite(threshold_crossing(pulses, threshold))
     if ok.mean() < MIN_CROSSING:
         raise ValueError(f'{name}: only {ok.sum()} of {len(ok)} pulses cross the threshold {threshold} on a rising '
                          'edge. Are they positive, baseline-subtracted and normalised to their maximum?')

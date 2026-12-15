@@ -9,7 +9,7 @@ from mltiming.inference import load_checkpoint, predict, time_of_flight
 from mltiming.models import CNN, MLP, build_model
 from mltiming.training import train_model
 
-from conftest import delay, make_copies, make_pulses
+from conftest import delay, make_pulses
 
 
 def test_models_take_crops_with_or_without_channel_axis():
@@ -55,7 +55,7 @@ def test_train_save_and_predict(tmp_path, model_type):
     model, metadata, history = train_model(train, val, cfg, name = 'm', output_dir = str(tmp_path),
                                            figures_dir = str(tmp_path / 'fig'), device = torch.device('cpu'))
     assert (tmp_path / 'm.pt').exists() and json.load(open(tmp_path / 'm.json'))['model_type'] == model_type
-    assert history['val_predictions'].shape == (2, 100, 2)
+    assert history['val_predictions'].shape == (100, 2) and history['train_loss'].shape == (2,)
     times = predict(str(tmp_path / 'm'), test)
     assert times.shape == (50,) and np.all(np.isfinite(times))
     # A whole-sample delay of the record moves the crop with it: the time moves by exactly that delay
@@ -93,60 +93,38 @@ def test_window_is_measured_unless_set(tmp_path):
     assert (fixed['before_samples'], fixed['after_samples'], fixed['max_delay_ns']) == (8, 5, 1.0)
 
 
-def test_pulses_become_timed_copy_records():
-    """Every pair generator gets [timed, copy] records: virtual pairs use the pulse as its own copy, real pairs the
-    recorded one."""
-    from mltiming.pairs import pair_type
-    x = make_copies(20)
-    virtual, real = pair_type('virtual'), pair_type('real')
-    np.testing.assert_array_equal(virtual.records(x), np.stack([x[:, :, 0]] * 2, -1))      # a recorded copy is ignored
-    np.testing.assert_array_equal(virtual.records(x[:, :, 0]), virtual.records(x))
-    np.testing.assert_array_equal(real.records(x), x)
-    with pytest.raises(ValueError, match = 'recorded copy'):
-        real.records(x[:, :, 0])
-
-
-def test_train_on_real_pairs(tmp_path):
-    train, val = make_copies(300, seed = 1), make_copies(100, seed = 2)
-    kw = dict(output_dir = str(tmp_path), figures_dir = str(tmp_path), device = torch.device('cpu'))
-    _, meta, history = train_model(train, val, Config(time_step = 0.2, epochs = 2, pairs = 'real', settings = {'copy_delay_ns': 1.13}),
-                                   name = 'real', **kw)
-    assert meta['pairs'] == 'real' and meta['copy_delay_ns'] == 1.13
-    assert all(v == pytest.approx(1.13, abs = 0.02) for v in meta['copy_delay_measured_ns'].values())
-    assert history['val_predictions'].shape == (2, 100, 2)
-    times = predict(str(tmp_path / 'real'), make_copies(50, seed = 3)[:, :, 0])   # times one channel, like any model
-    assert times.shape == (50,) and np.all(np.isfinite(times))
-    _, virtual, _ = train_model(make_pulses(200), make_pulses(50, seed = 1), Config(time_step = 0.2, epochs = 1), name = 'v', **kw)
-    assert virtual['pairs'] == 'virtual' and 'copy_delay_ns' not in virtual
-
-
-def test_real_pairs_check_the_given_copy_delay(tmp_path):
-    kw = dict(output_dir = str(tmp_path), figures_dir = str(tmp_path), device = torch.device('cpu'))
-    train, val = make_copies(200, seed = 1), make_copies(50, seed = 2)
-    with pytest.raises(ValueError, match = 'need copy_delay_ns'):
-        train_model(train, val, Config(time_step = 0.2, epochs = 1, pairs = 'real'), **kw)
-    with pytest.raises(ValueError, match = 'one per detector'):
-        train_model(train, val, Config(time_step = 0.2, epochs = 1, pairs = 'real', settings = {'copy_delay_ns': [1.13, 1.0]}), **kw)
-    with pytest.warns(UserWarning, match = 'differ by more than'):             # the cable says 1.05, the data 1.13
-        train_model(train, val, Config(time_step = 0.2, epochs = 1, pairs = 'real', settings = {'copy_delay_ns': 1.05}), name = 'off', **kw)
-    with pytest.warns(UserWarning, match = 'same phase'):                      # 5 whole samples
-        train_model(make_copies(200, delay_ns = 1.0, seed = 4), make_copies(50, delay_ns = 1.0, seed = 5),
-                    Config(time_step = 0.2, epochs = 1, pairs = 'real', settings = {'copy_delay_ns': [1.0]}), name = 'locked', **kw)
-    shaped = make_copies(200, seed = 6)                                        # a slower copy: delay depends on level
-    slow = make_copies(200, rise = 1.6, seed = 6)
-    shaped[:, :, 1] = slow[:, :, 1]
-    with pytest.warns(UserWarning, match = 'another shape'):
-        train_model(shaped, shaped[:50], Config(time_step = 0.2, epochs = 1, pairs = 'real', settings = {'copy_delay_ns': 1.13}), name = 'shape', **kw)
+def test_a_run_continues_where_it_stopped(tmp_path):
+    """More epochs, otherwise the same settings and pulses: the saved run continues, and N then 2N epochs give the model,
+    losses and test times of 2N in one go (exactly, on the CPU). Other settings with more epochs are refused; fewer
+    or as many epochs train again."""
+    train, val, test = make_pulses(300, seed = 1), make_pulses(100, seed = 2), {'A - B': make_pulses(40, seed = 3)}
+    kw = dict(name = 'm', device = torch.device('cpu'), test_pulses = test)
+    cfg = lambda epochs, **k: Config(time_step = 0.2, epochs = epochs, ctr_every = 2, **k)
+    straight, _, h1 = train_model(train, val, cfg(6), output_dir = str(tmp_path / 'one'), **kw)
+    train_model(train, val, cfg(3), output_dir = str(tmp_path / 'two'), **kw)
+    assert (tmp_path / 'two' / 'm_state.pt').exists()
+    resumed, _, h2 = train_model(train, val, cfg(6), output_dir = str(tmp_path / 'two'), **kw)
+    for a, b in zip(straight.state_dict().values(), resumed.state_dict().values()):
+        assert torch.equal(a, b)
+    np.testing.assert_array_equal(h1['train_loss'], h2['train_loss'])
+    np.testing.assert_array_equal(h1['val_loss'], h2['val_loss'])
+    assert h2['test_epochs'].tolist() == [2, 3, 4, 6]                         # the first run's last epoch, 3, too
+    np.testing.assert_array_equal(h1['test_times']['A - B'][-1], h2['test_times']['A - B'][-1])
+    with pytest.raises(ValueError, match = r'learning_rate .*delete'):
+        train_model(train, val, cfg(9, learning_rate = 1e-4), output_dir = str(tmp_path / 'two'), **kw)
+    with pytest.raises(ValueError, match = 'the training or validation pulses'):
+        train_model(train[:200], val, cfg(9), output_dir = str(tmp_path / 'two'), **kw)
+    again, _, h3 = train_model(train, val, cfg(6), output_dir = str(tmp_path / 'two'), **kw)    # as many: from scratch
+    for a, b in zip(straight.state_dict().values(), again.state_dict().values()):
+        assert torch.equal(a, b)
+    assert h3['test_epochs'].tolist() == [2, 4, 6]
 
 
 def test_pairs_and_pulse_shapes_must_match(tmp_path):
     kw = dict(output_dir = str(tmp_path), figures_dir = str(tmp_path), device = torch.device('cpu'))
-    with pytest.raises(ValueError, match = r'\(N, M, 2\)'):
-        train_model(make_pulses(100), make_pulses(50, seed = 1),
-                    Config(time_step = 0.2, epochs = 1, pairs = 'real', settings = {'copy_delay_ns': 1.0}), **kw)
-    three = np.concatenate([make_copies(100), make_pulses(100)[:, :, None]], -1)
-    with pytest.raises(ValueError, match = r'\[timed, copy\] records'):
-        train_model(three, three[:50], Config(time_step = 0.2, epochs = 1), **kw)
+    two = np.stack([make_pulses(100), make_pulses(100, seed = 2)], -1)
+    with pytest.raises(ValueError, match = r'expected pulses \(N, M\)'):
+        train_model(two, two[:50], Config(time_step = 0.2, epochs = 1), **kw)
     with pytest.raises(ValueError, match = 'virtual'):
         train_model(make_pulses(100), make_pulses(50, seed = 1), Config(time_step = 0.2, epochs = 1, pairs = 'cable'), **kw)
 

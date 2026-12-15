@@ -3,10 +3,6 @@
 A file holds one detector, shape (N, M), or several recorded together, shape (N, M, C): N events of
 M samples, C channels. Everything downstream works on one detector at a time, (N, M); a coincidence
 is two detectors whose rows are the same events.
-
-For real-pair training each detector is recorded twice (its signal split, e.g. with a cable delay):
-its channels come in pairs, the timed channel then its copy, and a detector is (N, M, 2). An (N, M, 4)
-file holds two such detectors, channels (0, 1) and (2, 3) by default (detector_channels).
 """
 import os
 from dataclasses import dataclass
@@ -41,62 +37,47 @@ def as_channels(data):
 @dataclass
 class Detector:
     label: str          # 'ch{k}' for channel k of a multi-channel file, the file name for a one-detector file
-    pulses: np.ndarray  # (N, M); for real pairs (N, M, 2): the timed channel, then its copy
+    pulses: np.ndarray  # (N, M)
 
 
-def detector_channels(nch, copies, channels = None, where = ''):
+def detector_channels(nch, channels = None, where = ''):
     """
-    The detectors of an array with `nch` channels: {name: channel}, or {name: [timed, copy]} when each pulse has a
-    recorded copy (`copies`, real pairs). The one place that says what the channels are.
+    The detectors of an array with `nch` channels, {name: channel}: the one place that says what the channels are.
 
-    nch: None to check only the form (no data yet). channels: None, every channel, read one per detector, or with copies in twos, timed then copy: (0, 1), (2, 3), ...
-    named after the (timed) channel, ch0, ch1, ... (ch0, ch2, ... with copies); a list of channels, read the same
-    way; or {name: channel or [timed, copy]} (the experiment file's `detectors`), as given.
-    ValueError on a channel the data do not have, a mix of one-channel and [timed, copy] detectors, and, with copies,
-    a detector without one (an odd number of channels).
+    nch: None to check only the form (no data yet). channels: None, every channel, named ch0, ch1, ...; a list of
+    channels, named the same way; or {name: channel} (the experiment file's `detectors`), as given.
+    ValueError on a channel the data do not have, or a detector that is not one channel.
     """
     if isinstance(channels, dict):
         if not channels:
             raise ValueError(f'{where}detectors: no detectors')
-        dets = {str(k): (list(v) if isinstance(v, (list, tuple)) else int(v)) for k, v in channels.items()}
+        dets = {}
+        for name, ch in channels.items():
+            if isinstance(ch, bool) or not isinstance(ch, int):
+                raise ValueError(f'{where}detector {name}: {ch!r}: a detector is one channel (a whole number, from 0)')
+            dets[str(name)] = ch
     else:
-        chans = list(range(nch)) if channels is None else [int(c) for c in channels]
-        if copies and len(chans) % 2:
-            raise ValueError(f"{where}{len(chans)} channel{'s' * (len(chans) != 1)}, but real pairs read the channels "
-                             'in twos (timed, copy): give the detectors as {name: [timed, copy]}')
-        dets = ({f'ch{chans[i]}': chans[i:i + 2] for i in range(0, len(chans), 2)} if copies else
-                {f'ch{c}': c for c in chans})
-    if len({isinstance(v, list) for v in dets.values()}) > 1:
-        raise ValueError(f'{where}detectors: all single channels, or all [timed, copy] pairs (real pairs)')
-    for name, ch in dets.items():
-        if isinstance(ch, list) and len(ch) != 2:
-            raise ValueError(f'{where}detector {name}: {ch}: a detector is one channel, or [timed, copy]')
-        if copies and not isinstance(ch, list):
-            raise ValueError(f'{where}real pairs need each detector\'s recorded copy: detectors as '
-                             '{name: [timed, copy]}')
-        for c in (ch if isinstance(ch, list) else [ch]):
-            if c < 0 or (nch is not None and c >= nch):
-                raise ValueError(f'{where}detector {name}: channel {c} does not exist (the data have {nch}, from 0)')
+        dets = {f'ch{c}': c for c in (range(nch) if channels is None else [int(c) for c in channels])}
+    for name, c in dets.items():
+        if c < 0 or (nch is not None and c >= nch):
+            raise ValueError(f'{where}detector {name}: channel {c} does not exist (the data have {nch}, from 0)')
     return dets
 
 
-def load_detectors(paths, channels = None, pairs = 'virtual'):
+def load_detectors(paths, channels = None):
     """
     The detectors in one or more pulse files, in order: each file's channels read by detector_channels, (N, M)
-    pulses per detector, or (N, M, 2) [timed, copy] records for pairs with a recorded copy (pairs = 'real').
-    channels: None (every channel), or a list of channels (with copies: in twos, timed first, e.g. [1, 0]).
+    pulses per detector. channels: None (every channel), or a list of channels.
 
-    Labels: 'ch{k}' for (timed) channel k of a multi-channel file ('{file}_ch{k}' if several files are given), the
-    file name without extension for a file of one detector.
+    Labels: 'ch{k}' for channel k of a multi-channel file ('{file}_ch{k}' if several files are given), the file name
+    without extension for a file of one detector.
     """
-    from .pairs import pair_type
-    copies = pair_type(pairs).recorded_copy
     paths = [paths] if isinstance(paths, (str, os.PathLike)) else list(paths)
     detectors = []
     for path in paths:
         data = as_channels(load_array(path))
         stem = os.path.splitext(os.path.basename(path))[0]
-        dets = detector_channels(data.shape[2], copies, channels, f'{path}: ')
+        dets = detector_channels(data.shape[2], channels, f'{path}: ')
         one = len(dets) == 1 and (channels is None or data.shape[2] == 1)
         for name, ch in dets.items():
             label = stem if one else (name if len(paths) == 1 else f'{stem}_{name}')
@@ -112,15 +93,13 @@ NORMALISED = (0.8, 1.25)   # the median maximum of max-normalised pulses (noise,
 
 def check_pulses(pulses, name = 'pulses', n_check = 2000):
     """
-    Check that pulses look as MLTiming expects: some pulses, finite, positive and normalised to their
-    maximum (the crop threshold is a fraction of it). Raises ValueError if there are none, on non-finite
+    Check that pulses look as MLTiming expects: (N, M), some pulses, finite, positive and normalised to their
+    maximum (the crop threshold is a fraction of it). Raises ValueError on another shape, if there are none, on non-finite
     values, if the pulses look negative (flip their sign first), or not normalised (median maximum outside
     NORMALISED).
     """
-    if np.ndim(pulses) == 3:                     # real pairs: each record on its own
-        for k in range(np.shape(pulses)[2]):
-            check_pulses(pulses[:, :, k], f'{name}, record {k}', n_check)
-        return
+    if np.ndim(pulses) != 2:
+        raise ValueError(f"{name}: expected pulses (N, M), one detector's; got shape {np.shape(pulses)}.")
     if len(pulses) == 0:
         raise ValueError(f"{name}: no pulses (an empty array).")
     x = np.asarray(pulses[:n_check], dtype = np.float64)
