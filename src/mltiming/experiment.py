@@ -15,7 +15,8 @@ figures/<model_type>_<pairs>_ctr_epochs.png (the knee). It needs two detectors o
 infer writes, in `out`: reference.json and reference.png (the LED and CFD settings, chosen on the even-numbered test
 coincidences), results.json and results.md: for each detector pair, the CTR of LED, CFD and the network on the
 held-out (odd-numbered) half of its test coincidences and on all of them, and results.png: their held-out TOF
-histograms with the Gaussian fits.
+histograms with the Gaussian fits. The LED and CFD reference is computed again at every infer, though it depends only on
+the prepared data (about 5 min for 18,000 coincidences on a CPU): reusing reference.json is a possible improvement.
 """
 import json
 import os

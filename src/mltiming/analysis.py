@@ -3,7 +3,7 @@ import warnings
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.optimize import curve_fit
+from scipy.optimize import OptimizeWarning, curve_fit
 
 
 def gauss(x, H, A, x0, sigma):
@@ -46,7 +46,9 @@ def fit_histogram(centers, counts):
     mean = np.sum(centers * counts) / np.sum(counts)
     sigma = np.sqrt(np.sum(counts * (centers - mean) ** 2) / np.sum(counts))
     try:
-        popt, pcov = curve_fit(gauss, centers, counts, p0 = [counts.min(), counts.max(), mean, sigma])
+        with warnings.catch_warnings(), np.errstate(all = 'ignore'):     # a failed fit shows in success and perr
+            warnings.simplefilter('ignore', OptimizeWarning)
+            popt, pcov = curve_fit(gauss, centers, counts, p0 = [counts.min(), counts.max(), mean, sigma])
     except (RuntimeError, ValueError) as e:
         return GaussianFit(*nan4, nan4, centers, counts, False, str(e))
     with np.errstate(invalid = 'ignore'):

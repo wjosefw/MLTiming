@@ -296,8 +296,12 @@ S += [P('12. Running times', 'h1'),
              ['Synthetic example, CPU: prepare (40,000 events)', 'about 2 s'],
              ['Synthetic example, CPU: train (2 detectors × 3,000 singles, 40 epochs)', 'about 35 s'],
              ['Synthetic example, CPU: infer (LED / CFD scans and the networks)', 'about 13 s'],
-             ['Paper data, GPU: train one CNN (500 epochs)', '10–12 min per detector']],
-            [0.7, 0.3])]
+             ['Paper data, GPU: train one CNN (500 epochs)', '10–12 min per detector'],
+             ['DRS4 data, CPU: train one CNN (15,000 singles, 100 epochs)', 'about 4 min per detector'],
+             ['DRS4 data, CPU: infer (18,000 test coincidences)', 'about 5 min, nearly all the LED / CFD reference']],
+            [0.7, 0.3]),
+      P(M('infer') + ' computes the LED and CFD reference again every time it runs, though it depends only on the '
+        'prepared data: timing another model on the same data repeats those minutes.')]
 
 S += [H('13. Common problems',
       table([['Message or symptom', 'Cause and fix'],
