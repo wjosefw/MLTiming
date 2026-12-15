@@ -97,10 +97,10 @@ def test_window_is_measured_unless_set(tmp_path):
 
 def test_a_run_continues_where_it_stopped(tmp_path):
     """More epochs, otherwise the same settings and pulses: the saved run continues, and N then 2N epochs give the model,
-    losses and test times of 2N in one go (exactly, on the CPU). Other settings with more epochs are refused; fewer
+    losses and CTR times of 2N in one go (exactly, on the CPU). Other settings with more epochs are refused; fewer
     or as many epochs train again."""
     train, val, test = make_pulses(300, seed = 1), make_pulses(100, seed = 2), {'A - B': make_pulses(40, seed = 3)}
-    kw = dict(name = 'm', device = torch.device('cpu'), test_pulses = test)
+    kw = dict(name = 'm', device = torch.device('cpu'), ctr_pulses = test)
     cfg = lambda epochs, **k: Config(time_step = 0.2, epochs = epochs, ctr_every = 2, **k)
     straight, _, h1 = train_model(train, val, cfg(6), output_dir = str(tmp_path / 'one'), **kw)
     train_model(train, val, cfg(3), output_dir = str(tmp_path / 'two'), **kw)
@@ -110,8 +110,8 @@ def test_a_run_continues_where_it_stopped(tmp_path):
         assert torch.equal(a, b)
     np.testing.assert_array_equal(h1['train_loss'], h2['train_loss'])
     np.testing.assert_array_equal(h1['val_loss'], h2['val_loss'])
-    assert h2['test_epochs'].tolist() == [2, 3, 4, 6]                         # the first run's last epoch, 3, too
-    np.testing.assert_array_equal(h1['test_times']['A - B'][-1], h2['test_times']['A - B'][-1])
+    assert h2['ctr_epochs'].tolist() == [2, 3, 4, 6]                         # the first run's last epoch, 3, too
+    np.testing.assert_array_equal(h1['ctr_times']['A - B'][-1], h2['ctr_times']['A - B'][-1])
     with pytest.raises(ValueError, match = r'learning_rate .*delete'):
         train_model(train, val, cfg(9, learning_rate = 1e-4), output_dir = str(tmp_path / 'two'), **kw)
     with pytest.raises(ValueError, match = 'the training or validation pulses'):
@@ -119,7 +119,7 @@ def test_a_run_continues_where_it_stopped(tmp_path):
     again, _, h3 = train_model(train, val, cfg(6), output_dir = str(tmp_path / 'two'), **kw)    # as many: from scratch
     for a, b in zip(straight.state_dict().values(), again.state_dict().values()):
         assert torch.equal(a, b)
-    assert h3['test_epochs'].tolist() == [2, 4, 6]
+    assert h3['ctr_epochs'].tolist() == [2, 4, 6]
 
 
 def test_patience_stops_and_keeps_the_lowest_validation_loss(tmp_path):

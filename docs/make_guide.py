@@ -78,7 +78,7 @@ mltiming infer example_data/experiment.yaml      # the CTR table -> example_data
       table([['Command', 'What it does'],
              ['config', 'prints an experiment file with every setting at its default, commented'],
              ['prepare', 'each pulse\'s energy, a photopeak gate per detector, and the splits: each detector\'s '
-              'training and validation singles, each detector pair\'s test coincidences → ' + M('out/') +
+              'training and validation singles, each detector pair\'s validation and test coincidences → ' + M('out/') +
               ', with ' + M('energy.png') + ' and ' + M('info.json')],
              ['train', 'one model per detector on its own singles → ' +
               M('out/models/&lt;model_type&gt;_&lt;pairs&gt;_&lt;detector&gt;') + ', with its crop, loss and '
@@ -116,8 +116,8 @@ time_step: 0.2                # sampling step, ns
 detectors: {A: 0, B: 1}       # the channel of each detector
 pairs: regular                # regular or A1: how the training pairs are made
 
-n_train: 15000                # training singles per detector
-n_val: 5000                   # validation singles per detector
+n_train: 15000                # training coincidences
+n_val: 5000                   # validation coincidences
 n_events: null                # only the first events of the array (default all)
 gate: null                    # {name: [lo, hi]} in pulse area; default: the fitted photopeak
 gate_fwhm: 1.0                # width of the fitted gate, in photopeak FWHM
@@ -156,10 +156,12 @@ S += [P('7. prepare: energy, gate and splits', 'h1'),
                'Gaussian on a linear background, ± ' + M('gate_fwhm') + ' × FWHM / 2. ' + M('photopeak_search') +
                ' says where to look; ' + M('gate') + ' sets it by hand. ' + M('out/energy.png') +
                ' shows the spectra, fits and gates.',
-               '<b>The splits</b>, from coincidences only (two detectors in their gates), in time order: each '
-               'detector\'s first ' + M('n_train') + ' coincidences are its training singles, the next ' +
-               M('n_val') + ' its validation singles, and every coincidence after them is the test set. With more '
-               'than two detectors, each pair is tested on its own coincidences.',
+               '<b>The splits</b>, from coincidences only (two detectors in their gates), in time order: the first ' +
+               M('n_train') + ' are the training events, the next ' + M('n_val') + ' the validation events, and every '
+               'coincidence after them is the test set. Each detector\'s training and validation singles are its '
+               'pulses in those events (with two detectors, all of them); each pair\'s validation and test '
+               'coincidences are kept as pairs. With more than two detectors, each pair is validated and tested on '
+               'its own coincidences.',
                '<b>The pulses</b> are divided by their maximum (a parabola through the top 5 samples). Pulses that '
                'never cross ' + M('threshold') + ' on a rising edge are dropped.',
                'A small run needs smaller ' + M('n_train') + ' and ' + M('n_val') + ': the command says so if too few '
@@ -193,10 +195,11 @@ S += [P('8. train: the crop, the pairs and the network', 'h1'),
                'against the true delay differences of the validation pairs; for A1, ' + M('_a1.png') + ': its '
                'measured settings (pivot range, the level the crop reaches, stretch, noise) on the median pulse, and '
                'pairs of the first draw.',
-               'With ' + M('ctr_every: 25') + ' (two detectors or more), the held-out test coincidences are timed every '
-               '25 epochs and ' + M('figures/&lt;model_type&gt;_&lt;pairs&gt;_ctr_epochs.png') + ' shows the CTR against '
-               'epoch, with LED and CFD once ' + M('infer') + ' has run: where training stops improving (the knee). '
-               'Training itself is unchanged.',
+               'With ' + M('ctr_every: 25') + ' (two detectors or more), each pair\'s validation coincidences are timed '
+               'every 25 epochs and ' + M('figures/&lt;model_type&gt;_&lt;pairs&gt;_ctr_epochs.png') + ' shows the CTR '
+               'against epoch, with LED and CFD on the same coincidences once ' + M('infer') + ' has chosen their '
+               'settings: where training stops improving (the knee). Choosing the epochs from it leaves the test set '
+               'untouched; training itself is unchanged.',
                '<b>When it stops.</b> After ' + M('epochs') + ', keeping the last weights; or, with ' +
                M('patience: 100') + ', once the validation loss has not reached a new minimum for 100 epochs, keeping '
                'the weights of its lowest epoch (' + M('infer') + ' says which).',

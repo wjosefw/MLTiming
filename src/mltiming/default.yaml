@@ -21,8 +21,9 @@ baseline_samples: null    # samples of baseline at the start of each record, whe
                           # the first 40 ns, ending 8 ns before the edge (needs >= 10 samples). Set it for records
                           # with a short pre-trigger.
 
-# Energy gate and splits (mltiming prepare). Coincidences: events with two detectors in their gates. Each detector's
-# first n_train coincidences are its training singles, the next n_val its validation; the rest are the test set.
+# Energy gate and splits (mltiming prepare). Coincidences: events with two detectors in their gates. The first n_train
+# coincidences are for training, the next n_val for validation, the rest are the test set; each detector takes its
+# pulses from those where it is in its gate (with two detectors, all of them).
 n_train: 15000
 n_val: 5000
 n_events: null            # use only the first events of the array (default all)
@@ -53,6 +54,7 @@ epochs: 750               # the most epochs; raising it and running `mltiming tr
 patience: null            # stop once the validation loss has not reached a new minimum for this many epochs, and
                           # keep the weights of its lowest (e.g. 100). Default: every epoch, the last one kept
 learning_rate: 1.0e-5
-ctr_every: null           # every this many epochs (e.g. 25), mltiming train times each detector's held-out test
+ctr_every: null           # every this many epochs (e.g. 25), mltiming train times each pair's validation
                           # coincidences and draws the CTR against epoch (models/figures/<model>_ctr_epochs.png):
-                          # where it stops improving or turns (the knee). Needs two detectors or more. Default: off
+                          # where it stops improving or turns (the knee); the test set stays untouched. Needs two
+                          # detectors or more. Default: off

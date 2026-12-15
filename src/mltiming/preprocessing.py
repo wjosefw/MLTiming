@@ -138,7 +138,11 @@ def baseline_end(pulses, time_step, threshold = 0.1, baseline_samples = None):
     config's, for records with a short pre-trigger), else the first 40 ns, ending at least 8 ns before
     the median threshold crossing so that no rising edge enters it (at least 10 samples).
     """
-    cross = float(np.nanmedian(threshold_crossing(np.atleast_2d(pulses), threshold)))
+    crossings = threshold_crossing(np.atleast_2d(pulses), threshold)
+    if not np.isfinite(crossings).any():
+        raise ValueError(f'No pulse rises through {100 * threshold:g} % of its maximum from a baseline below it: are '
+                         'the pulses positive and baseline-subtracted?')
+    cross = float(np.nanmedian(crossings))
     if baseline_samples is not None:
         if not 2 <= baseline_samples < cross:
             raise ValueError(f'baseline_samples = {baseline_samples}: the baseline needs at least 2 samples, all '
@@ -166,6 +170,12 @@ def check_baseline(baselines, name = 'pulses'):
         raise ValueError(f'{name}: the baseline is not at zero (median {offset:.4g}, {abs(offset) / max(sd, 1e-300):.3g} '
                          f'times its noise sd {sd:.3g}; at most {NOISE_SIGMAS}): MLTiming expects baseline-subtracted '
                          "pulses. Subtract each record's baseline first.")
+
+
+def check_baselines(pulses, time_step, threshold = 0.1, baseline_samples = None, name = 'pulses', n = 2000):
+    """check_baseline on the baseline region (baseline_end) of the first n max-normalised pulses (N, M)."""
+    x = np.asarray(pulses[:n], dtype = np.float64)
+    check_baseline(x[:, :baseline_end(x, time_step, threshold, baseline_samples)], name)
 
 
 def baseline_noise(pulses, time_step, threshold = 0.1, baseline_samples = None):

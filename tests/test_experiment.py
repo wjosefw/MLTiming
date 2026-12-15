@@ -5,7 +5,9 @@ import os
 import numpy as np
 import pytest
 
+from mltiming import reference as R
 from mltiming.cli import main
+from mltiming.inference import predict
 from test_prepare import spectrum, write_yaml
 from test_reference import SIGMA, TS, pulses
 
@@ -118,8 +120,8 @@ def test_every_detector_pair(tmp_path):
 
 
 def test_ctr_every_epoch(tmp_path):
-    """ctr_every: the held-out test coincidences timed during training, the CTR curve written; training unchanged, the
-    last epoch's CTR the one infer reports; one detector refused before training."""
+    """ctr_every: the validation coincidences timed during training, the CTR curve written; training unchanged, the
+    last epoch's CTR that of the saved models on them; one detector refused before training."""
     events(tmp_path)
     path = write_yaml(tmp_path, **{**BASE, 'epochs': 5})
     run(['prepare', path], ['train', path])
@@ -128,19 +130,19 @@ def test_ctr_every_epoch(tmp_path):
     path = write_yaml(tmp_path, **{**BASE, 'epochs': 5, 'ctr_every': 2})
     run(['train', path], ['infer', path])
     assert (models / 'CNN_regular_ch0.pt').read_bytes() == plain                  # same training
-    t = np.load(models / 'CNN_regular_ch0_test_times.npz')
-    n = json.load(open(tmp_path / 'out' / 'info.json'))['test']['ch0 - ch1']['n']
-    assert t['epochs'].tolist() == [2, 4, 5] and t['ch0 - ch1'].shape == (3, n // 2)
+    t = np.load(models / 'CNN_regular_ch0_ctr_times.npz')
+    val = np.load(tmp_path / 'out' / 'val_ch0_ch1.npz')['data']
+    assert t['epochs'].tolist() == [2, 4, 5] and t['ch0 - ch1'].shape == (3, len(val))
     curve = json.load(open(models / 'CNN_regular_ctr_epochs.json'))['ch0 - ch1']
-    res = json.load(open(tmp_path / 'out' / 'results_CNN_regular.json'))['ch0 - ch1']['methods'][2]
-    assert curve['epochs'] == [2, 4, 5] and curve['ctr'][-1] == pytest.approx(res['ctr_held_out'], abs=0.05)
+    tof = (predict(str(models / 'CNN_regular_ch0'), val[:, :, 0]) - predict(str(models / 'CNN_regular_ch1'), val[:, :, 1]))
+    assert curve['epochs'] == [2, 4, 5] and curve['ctr'][-1] == pytest.approx(R.ctr(tof)[0], abs=0.05)
     assert (models / 'figures' / 'CNN_regular_ctr_epochs.png').exists()
     path = write_yaml(tmp_path, **{**BASE, 'epochs': 7, 'ctr_every': 2})          # more epochs: the run continues
     run(['train', path])
-    assert np.load(models / 'CNN_regular_ch0_test_times.npz')['epochs'].tolist() == [2, 4, 5, 6, 7]
+    assert np.load(models / 'CNN_regular_ch0_ctr_times.npz')['epochs'].tolist() == [2, 4, 5, 6, 7]
     assert json.load(open(models / 'CNN_regular_ctr_epochs.json'))['ch0 - ch1']['epochs'] == [2, 4, 5, 6, 7]
     run(['train', write_yaml(tmp_path, **{**BASE, 'epochs': 5})])                 # trained again without: no stale times
-    assert not (models / 'CNN_regular_ch0_test_times.npz').exists()
+    assert not (models / 'CNN_regular_ch0_ctr_times.npz').exists()
 
     np.save(tmp_path / 'run.npy', np.load(tmp_path / 'run.npy')[:, :, :1])
     path = write_yaml(tmp_path, **{**BASE, 'epochs': 5, 'ctr_every': 2, 'out': 'one', 'detectors': {'ch0': 0}})

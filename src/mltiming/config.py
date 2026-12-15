@@ -31,7 +31,7 @@ class Config:
     patience: int = None              # stop once the validation loss has not reached a new minimum for this many
                                       # epochs, keeping the weights of its lowest (None: every epoch, the last kept)
     learning_rate: float = 1e-5
-    ctr_every: int = None             # mltiming train: the CTR on the held-out test coincidences every this many
+    ctr_every: int = None             # mltiming train: the CTR on the validation coincidences every this many
                                       # epochs (the knee); needs two detectors or more
 
     @property

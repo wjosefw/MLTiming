@@ -1,6 +1,6 @@
 """`mltiming train` and `mltiming infer` on an experiment file, after `mltiming prepare`:
 
-    mltiming prepare experiment.yaml     # the data -> each detector's training singles, each pair's test coincidences
+    mltiming prepare experiment.yaml     # the data -> each detector's singles, each pair's validation and test coincidences
     mltiming train experiment.yaml       # one model per detector, on its own singles
     mltiming infer experiment.yaml       # the CTR table: LED, CFD and the network on each pair's test coincidences
     mltiming infer experiment.yaml --data new.npy     # time new data with the trained models
@@ -8,9 +8,10 @@
 Models are saved in out/models/ as <model_type>_<pairs>_<detector>: changing model_type or pairs and training again
 keeps the others; infer times the ones the file names.
 
-With ctr_every in the file, train also times each detector's held-out test coincidences every ctr_every epochs and
-writes the CTR against epoch of every detector pair: out/models/<model_type>_<pairs>_ctr_epochs.json and
-figures/<model_type>_<pairs>_ctr_epochs.png (the knee). It needs two detectors or more (a test set).
+With ctr_every in the file, train also times each pair's validation coincidences every ctr_every epochs and writes the
+CTR against epoch of every detector pair: out/models/<model_type>_<pairs>_ctr_epochs.json and
+figures/<model_type>_<pairs>_ctr_epochs.png (the knee), with LED and CFD on the same coincidences once infer has chosen
+their settings. Choosing the epochs from it leaves the test set untouched. It needs two detectors or more.
 
 infer writes, in `out`: reference.json and reference.png (the LED and CFD settings, chosen on the even-numbered test
 coincidences), and, for the model type and pairs the file names, results_<model_type>_<pairs>.json and .md: for each
@@ -60,37 +61,35 @@ def train(path, device=None):
     exp, cfg = load_experiment(path)
     info = prepared(exp, cfg)
     dets = info['detectors']
-    if cfg.ctr_every is not None and 'test' not in info:
+    if cfg.ctr_every is not None and 'val' not in info:
         raise ValueError(f"ctr_every: one detector ({', '.join(dets)}), no coincidences to time: leave ctr_every out")
     paths = []
     for d in dets:
         x, xv = (np.load(os.path.join(exp['out'], f'{d}_{s}.npz'))['data'] for s in ('train', 'val'))
         ckpt = checkpoint(exp, cfg, d)
         train_model(x, xv, cfg, name=os.path.basename(ckpt), output_dir=os.path.dirname(ckpt), detectors=[d],
-                    device=device, test_pulses=held_out(exp, info, d) if cfg.ctr_every else None)
+                    device=device, ctr_pulses=validation(exp, info, d) if cfg.ctr_every else None)
         paths.append(ckpt)
     if cfg.ctr_every is not None:
         ctr_curves(exp, cfg, info)
     return paths
 
 
-def held_out(exp, info, detector):
-    """{pair: the detector's pulses in the held-out (odd-numbered) test coincidences of that pair}."""
-    out = {}
-    for pair, t in info['test'].items():
-        if detector in t['detectors']:
-            out[pair] = R.test_set(exp['out'], t)[1::2, :, t['detectors'].index(detector)]
-    return out
+def validation(exp, info, detector):
+    """{pair: the detector's pulses in the validation coincidences of that pair}."""
+    return {pair: R.coincidences(exp['out'], v)[:, :, v['detectors'].index(detector)]
+            for pair, v in info['val'].items() if detector in v['detectors']}
 
 
 def ctr_curves(exp, cfg, info):
-    """CTR against epoch of every detector pair, from the timestamps train saved (held-out half, as the results table).
-    Writes models/<model>_ctr_epochs.json and figures/<model>_ctr_epochs.png; returns {pair: {epochs, ctr, err}}."""
+    """CTR against epoch of every detector pair on its validation coincidences, from the timestamps train saved, and,
+    if infer has chosen the LED and CFD settings (reference.json), their CTR on the same coincidences. Writes
+    models/<model>_ctr_epochs.json and figures/<model>_ctr_epochs.png; returns {pair: {epochs, ctr, err}}."""
     name = f'{cfg.model_type}_{cfg.pairs}'
-    times = {d: np.load(checkpoint(exp, cfg, d) + '_test_times.npz') for d in info['detectors']}
+    times = {d: np.load(checkpoint(exp, cfg, d) + '_ctr_times.npz') for d in info['detectors']}
     curves = {}
-    for pair, t in info['test'].items():
-        a, b = t['detectors']
+    for pair, v in info['val'].items():
+        a, b = v['detectors']
         epochs = np.intersect1d(times[a]['epochs'], times[b]['epochs'])
         ia, ib = (np.searchsorted(times[d]['epochs'], epochs) for d in (a, b))
         c = [R.ctr(times[a][pair][i] - times[b][pair][j]) for i, j in zip(ia, ib)]
@@ -98,13 +97,17 @@ def ctr_curves(exp, cfg, info):
         ok = np.isfinite(curves[pair]['ctr'])
         if ok.any():
             k = int(np.nanargmin(curves[pair]['ctr']))
-            print(f"{pair}: CTR (held-out half) {curves[pair]['ctr'][-1]:.1f} ps at the last epoch, lowest "
+            print(f"{pair}: CTR (validation coincidences) {curves[pair]['ctr'][-1]:.1f} ps at the last epoch, lowest "
                   f"{curves[pair]['ctr'][k]:.1f} ps at epoch {epochs[k]}")
     models = os.path.join(exp['out'], 'models')
     with open(os.path.join(models, f'{name}_ctr_epochs.json'), 'w') as f:
         json.dump(curves, f, indent=1, default=float)
     ref_path = os.path.join(exp['out'], 'reference.json')
-    ref = json.load(open(ref_path))['pairs'] if os.path.isfile(ref_path) else {}
+    ref = {}
+    if os.path.isfile(ref_path):
+        settings = json.load(open(ref_path))['pairs']
+        ref = {pair: R.ctr_at(R.coincidences(exp['out'], v), info['time_step'], settings[pair])
+               for pair, v in info['val'].items() if pair in settings}
     plot_ctr_curves(curves, ref, f'{cfg.model_type}, {cfg.pairs} pairs',
                     os.path.join(models, 'figures', f'{name}_ctr_epochs.png'))
     print(f"Saved {os.path.join(models, name + '_ctr_epochs.json')} and figures/{name}_ctr_epochs.png")
@@ -112,15 +115,15 @@ def ctr_curves(exp, cfg, info):
 
 
 def plot_ctr_curves(curves, ref, label, path):
-    """CTR against epoch, one panel per pair, with the LED and CFD held-out CTRs if `ref` (reference.json) has them."""
+    """CTR against epoch, one panel per pair, with LED and CFD (ref: {pair: {method: (CTR, error)}}) where given."""
     from matplotlib.figure import Figure
     fig = Figure(figsize=(7, 4 * len(curves)))
     for ax, (pair, c) in zip(np.atleast_1d(fig.subplots(len(curves), 1, squeeze=False)[:, 0]), curves.items()):
         ax.errorbar(c['epochs'], c['ctr'], c['err'], fmt='.-', ms=3, lw=1, label=label)
         for m, color in (('LED', 'gray'), ('CFD', 'black')):
-            if pair in ref and np.isfinite(ref[pair][m]['ctr_held_out']):
-                ax.axhline(ref[pair][m]['ctr_held_out'], color=color, ls='--', lw=1, label=f'{m} (held-out half)')
-        ax.set(xlabel='Epoch', ylabel='CTR (ps), held-out half', title=pair)
+            if pair in ref and np.isfinite(ref[pair][m][0]):
+                ax.axhline(ref[pair][m][0], color=color, ls='--', lw=1, label=f'{m} (settings chosen by infer)')
+        ax.set(xlabel='Epoch', ylabel='CTR (ps), validation coincidences', title=pair)
         ax.grid(True, alpha=0.3)
         ax.legend(fontsize=8)
     fig.tight_layout()
@@ -214,7 +217,7 @@ def infer(path, data=None, output=None, device=None):
     results = {}
     for pair, t in info['test'].items():
         a, b = t['detectors']
-        x = R.test_set(exp['out'], t)
+        x = R.coincidences(exp['out'], t)
         rows = []
         for meth in ('LED', 'CFD'):
             r = ref['pairs'][pair][meth]
@@ -253,7 +256,7 @@ def infer_new(exp, cfg, info, data, output, device):
     from .preprocessing import normalize_by_max
     dets = info['detectors']
     x = open_events(data)
-    P.check_input(x, sorted(set(dets.values())), baseline_samples=cfg.baseline_samples)
+    P.check_input(x, sorted(set(dets.values())), cfg.time_step, cfg.threshold, cfg.baseline_samples)
     models = load_models(exp, cfg, dets, device)
     times = {d: predict(models[d], normalize_by_max(np.asarray(x[:, :, ch], np.float32)), device=device,
                         time_step=cfg.time_step) for d, ch in dets.items()}

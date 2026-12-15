@@ -98,11 +98,10 @@ def test_detectors_say_what_the_channels_are(tmp_path):
 
 
 def test_only_positive_baseline_subtracted_pulses(coincidences, tmp_path):
-    """Negative pulses, or records with an offset (raw ADC counts), are refused with what to do."""
+    """Negative pulses, or records whose baseline is not at zero, are refused with what to do."""
     _, x = coincidences
     for name, bad, match in (('neg', x * np.array([1, -1], np.float32), 'channel 1: the pulses look negative'),
-                             ('adc', (14000 - 3000 * x).astype(np.uint16), 'channel 0 \\(first 10 samples\\): the baseline is not at zero'),
-                             ('offset', x + np.float32(0.02), 'channel 0 \\(first 10 samples\\): the baseline is not at zero')):
+                             ('offset', x + np.float32(0.02), 'channel 0: the baseline is not at zero')):
         np.save(tmp_path / f'{name}.npy', bad)
         cfg, ev = P.load_dataset(write_yaml(tmp_path, data=f'{name}.npy', out='out', time_step=0.2, detectors={'ch0': 0, 'ch1': 1}))
         with pytest.raises(ValueError, match=match):
@@ -130,8 +129,8 @@ def test_config_errors(coincidences, tmp_path):
 
 
 def test_splits_are_the_first_coincidences(coincidences, tmp_path):
-    """Training and validation singles are the first n_train, then n_val coincidences; too few for a test set is an
-    error."""
+    """Training and validation singles are the first n_train, then n_val coincidences, and the validation coincidences
+    the same events as pairs; too few for a test set is an error."""
     path, x = coincidences
     cfg, ev = P.load_dataset(write_yaml(tmp_path, data=str(path), out=str(tmp_path / 'out'), time_step=0.2,
                                        detectors={'ch0': 0, 'ch1': 1},
@@ -143,6 +142,8 @@ def test_splits_are_the_first_coincidences(coincidences, tmp_path):
     norm = P.normalize_by_max(x[both[:400], :, 0])
     tr, va = np.load(tmp_path / 'out' / 'ch0_train.npz')['data'], np.load(tmp_path / 'out' / 'ch0_val.npz')['data']
     assert np.array_equal(tr, norm[:300]) and np.array_equal(va, norm[300:])
+    val = np.load(tmp_path / 'out' / 'val_ch0_ch1.npz')['data']
+    assert np.array_equal(val[:, :, 0], va) and np.array_equal(val[:, :, 1], P.normalize_by_max(x[both[300:400], :, 1]))
     cfg, ev = P.load_dataset(write_yaml(tmp_path, data=str(path), out=str(tmp_path / 'out'), time_step=0.2,
                                        detectors={'ch0': 0, 'ch1': 1},
                                        n_train=100000, n_val=1))
@@ -160,8 +161,8 @@ def test_next_steps_of_one_detector(coincidences, tmp_path):
 
 
 def test_test_coincidences_per_detector_pair(tmp_path):
-    """Three detectors: each pair's test set holds the events with both in their gates, whatever the third does, that
-    neither trained on; a detector's training singles are in none of its pairs' test sets."""
+    """Three detectors: each pair's validation and test sets hold the validation and test events with both in their
+    gates, whatever the third does; a detector's training singles are in none of its pairs' test sets."""
     rng = np.random.default_rng(5)
     n = 6000
     x = np.stack([pulses(spectrum(n, rng), rng) for _ in range(3)], -1)
@@ -169,10 +170,10 @@ def test_test_coincidences_per_detector_pair(tmp_path):
     cfg, ev = P.load_dataset(write_yaml(tmp_path, data='three.npy', out='out', time_step=0.2,
                                        detectors={'ch0': 0, 'ch1': 1, 'ch2': 2}, n_train=500, n_val=100))
     info = P.prepare(cfg, ev, figure=False)
-    assert list(info['test']) == ['ch0 - ch1', 'ch0 - ch2', 'ch1 - ch2']
+    assert list(info['test']) == list(info['val']) == ['ch0 - ch1', 'ch0 - ch2', 'ch1 - ch2']
     for pair, t in info['test'].items():
-        test = np.load(tmp_path / 'out' / t['file'])['data']
-        assert test.shape[1:] == (M, 2) and len(test) == t['n']
+        test, val = (np.load(tmp_path / 'out' / f[s][pair]['file'])['data'] for f, s in ((info, 'test'), (info, 'val')))
+        assert test.shape[1:] == val.shape[1:] == (M, 2) and len(test) == t['n'] and len(val) == info['val'][pair]['n']
         assert 0.17 < t['coincidences'] / n < 0.25                  # two gates, not three: (0.6 x 0.76)^2
     train = np.load(tmp_path / 'out' / 'ch2_train.npz')['data']
     for f in ('test_ch0_ch2.npz', 'test_ch1_ch2.npz'):

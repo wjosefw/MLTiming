@@ -11,19 +11,20 @@ Steps:
                and `photopeak_search`, and of energy.png.
   3. gate      per detector [lo, hi] in that energy, from the YAML; else measured: the 511 keV photopeak, fitted as a
                Gaussian on a linear background, and the gate is its mean +- gate_fwhm x FWHM / 2 (default 1 FWHM wide).
-  4. splits    coincidences: events with two detectors in their gates. Each detector's first n_train
-               coincidences (time order, with any other detector) are its training singles and the next n_val its
-               validation singles; every other coincidence of a pair is that pair's test set. Events with one
-               detector alone in its gate are not used (with one detector: its training and validation are the
-               first events in its gate, and there is no test set).
+  4. splits    of the coincidences (events with two detectors or more in their gates), in time order: the first
+               n_train are the training events, the next n_val the validation events, the rest the test events. A
+               detector's training and validation singles are its pulses in those events where it is in its gate
+               (with two detectors, every one); a pair's validation and test coincidences are the validation and test
+               events with both in their gates. Events with one detector alone in its gate are not used (with one
+               detector: its training and validation are the first events in its gate, and there is no test set).
   5. pulses    normalised by mltiming's normalize_by_max; pulses with no crossing of `threshold`
                (mltiming's crop reference) are dropped.
 
 info.json also records the settings the prepared data depend on (PREPARED_BY): `mltiming train` and `infer` refuse
 an experiment file that has changed them since.
 
-Output (`out:`): {detector}_train.npz, {detector}_val.npz (N, M), test_{a}_{b}.npz per detector pair (N, M, 2) with
-the two detectors' channels (a's, then b's), each with its `time_step`, energy.png
+Output (`out:`): {detector}_train.npz, {detector}_val.npz (N, M), val_{a}_{b}.npz and test_{a}_{b}.npz per detector
+pair (N, M, 2) with the two detectors' channels (a's, then b's), each with its `time_step`, energy.png
 (spectra, photopeak fits, gates) and info.json (every setting as used, the photopeaks, the counts).
 
 Its keys of the experiment file (`data`, `out`, `time_step`, `pairs` and `detectors` are required; the training
@@ -46,7 +47,7 @@ import numpy as np
 
 from .config import load_experiment
 from .data import detector_channels, open_events
-from .preprocessing import check_baseline, normalize_by_max, threshold_crossing
+from .preprocessing import check_baselines, normalize_by_max, threshold_crossing
 
 GATE_FWHM = 1.0                   # measured gate width in photopeak FWHM (the past follow-up datasets: 1)
 SPECTRUM_BINS = 400               # energy histogram bins
@@ -174,23 +175,22 @@ def load_dataset(path):
 # ----------------------------------------------------------------------------------------------------------------------
 # Preparation
 # ----------------------------------------------------------------------------------------------------------------------
-def check_input(x, chans, n=2000, baseline_samples=None):
+def check_input(x, chans, time_step, threshold, baseline_samples=None, n=2000):
     """ValueError unless the channels `chans` of events x hold positive, baseline-subtracted pulses (over the first n
-    events: the median maximum above minus the median minimum, and the first 10 samples, or baseline_samples, at zero
-    by preprocessing.check_baseline)."""
+    events: the median maximum above minus the median minimum, and, max-normalised, the baseline at zero by
+    preprocessing.check_baselines, as training checks it)."""
     missing = [c for c in chans if not 0 <= c < x.shape[2]]
     if missing:
         raise ValueError(f"channel{'s' * (len(missing) > 1)} {', '.join(map(str, missing))} of the detectors: the data "
                          f'have {x.shape[2]} channel{"s" * (x.shape[2] > 1)} (from 0)')
     first = np.asarray(x[:n], np.float64)
-    nb = min(10, baseline_samples or 10)
     for c in chans:
         p = first[:, :, c]
-        check_baseline(p[:, :nb], f'channel {c} (first {nb} samples)')
         peak, low = np.median(p.max(1)), np.median(p.min(1))
         if -low > peak:
             raise ValueError(f'channel {c}: the pulses look negative (median minimum {low:.4g}, maximum {peak:.4g}): '
                              'MLTiming expects positive pulses. Flip their sign first.')
+        check_baselines(normalize_by_max(p), time_step, threshold, baseline_samples, f'channel {c}')
 
 
 def prepare(cfg, x, figure=True):
@@ -202,7 +202,7 @@ def prepare(cfg, x, figure=True):
         x = x[:cfg['n_events']]
     n = len(x)
     dets = cfg['detectors']
-    check_input(x, sorted(set(dets.values())), baseline_samples=cfg.get('baseline_samples'))
+    check_input(x, sorted(set(dets.values())), cfg['time_step'], cfg['threshold'], cfg.get('baseline_samples'))
 
     # Energies, in blocks
     chans = list(dets.values())
@@ -243,44 +243,43 @@ def prepare(cfg, x, figure=True):
     def save(path, pulses):
         np.savez(path, data=pulses.astype(np.float32), time_step=cfg['time_step'])
 
-    # Splits: a detector's training and validation singles are its first n_train, then n_val, coincidences (events
-    # with it and another detector in their gates; with one detector, events in its gate); a pair's test set is every
-    # other coincidence of the two
+    # Splits, of the events: the coincidences (events with two detectors or more in their gates; with one detector,
+    # the events in its gate), in time order: the first n_train are for training, the next n_val for validation, the
+    # rest the test set. A detector's training and validation singles are its pulses in those events where it is in its
+    # gate; a pair's validation and test coincidences, the validation and test events with both in their gates.
     pairs = list(itertools.combinations(dets, 2))
-    both = {(a, b): ing[a] & ing[b] for a, b in pairs}
     nt, nv = cfg['n_train'], cfg['n_val']
-    used = {}
+    coinc = np.flatnonzero(sum(ing[d].astype(int) for d in dets) >= (2 if pairs else 1))
+    if len(coinc) < nt + nv + bool(pairs):
+        what = 'coincidences (events with two detectors in their gates)' if pairs else 'events in the gate'
+        raise ValueError(f'{len(coinc)} {what} for n_train + n_val = {nt + nv}{" and a test set" if pairs else ""}: '
+                         'lower n_train and n_val, or use more events.')
+    split = {'train': coinc[:nt], 'val': coinc[nt:nt + nv], 'test': coinc[nt + nv:]}
     for d, ch in dets.items():
-        coinc = np.zeros(n, bool) if pairs else ing[d].copy()
-        for (a, b), m in both.items():
-            if d in (a, b):
-                coinc |= m
-        idx = np.flatnonzero(coinc)
-        if len(idx) < nt + nv + bool(pairs):
-            raise ValueError(f'{d}: {len(idx)} {"coincidences" if pairs else "events in its gate"} for n_train + n_val = '
-                             f'{nt + nv}{" and a test set" if pairs else ""}: lower n_train and n_val, or use more events.')
-        used[d] = np.zeros(n, bool)
-        used[d][idx[:nt + nv]] = True
-        tr, dropped_tr = load(idx[:nt], [ch])
-        va, dropped_va = load(idx[nt:nt + nv], [ch])
-        tr, va = tr[:, :, 0], va[:, :, 0]
-        save(os.path.join(out, f'{d}_train.npz'), tr)
-        save(os.path.join(out, f'{d}_val.npz'), va)
-        info[d] = dict(train=len(tr), val=len(va), dropped_no_crossing=dropped_tr + dropped_va)
-    if pairs:
-        info['test'] = {}
-    for a, b in pairs:
-        idx = np.flatnonzero(both[a, b] & ~used[a] & ~used[b])
-        if len(idx) == 0:
-            raise ValueError(f'{a} - {b}: every coincidence is a training or validation single of {a} or {b}: lower '
-                             'n_train and n_val, or use more events.')
-        chs = [dets[a], dets[b]]
-        test, dropped = load(idx, chs)
-        file = f'test_{a}_{b}.npz'
-        save(os.path.join(out, file), test)
-        info['test'][f'{a} - {b}'] = dict(detectors=[a, b], file=file, n=len(test), channels=chs,
-                                          coincidences=int(both[a, b].sum()),
-                                          dropped_no_crossing=dropped)
+        info[d] = dict(dropped_no_crossing=0)
+        for s in ('train', 'val'):
+            p, dropped = load(split[s][ing[d][split[s]]], [ch])
+            if len(p) == 0:
+                raise ValueError(f'{d}: no {SPLIT_NAMES[s]} singles (no {SPLIT_NAMES[s]} event with {d} in its gate): '
+                                 'raise n_train and n_val, or use more events.')
+            save(os.path.join(out, f'{d}_{s}.npz'), p[:, :, 0])
+            info[d][s] = len(p)
+            info[d]['dropped_no_crossing'] += dropped
+    for s in ('val', 'test') if pairs else ():
+        info[s] = {}
+        for a, b in pairs:
+            idx = split[s][(ing[a] & ing[b])[split[s]]]
+            if len(idx) == 0:
+                raise ValueError(f'{a} - {b}: no {SPLIT_NAMES[s]} coincidences (no {SPLIT_NAMES[s]} event with both in '
+                                 'their gates): lower n_train and n_val, or use more events.')
+            chs = [dets[a], dets[b]]
+            p, dropped = load(idx, chs)
+            file = f'{s}_{a}_{b}.npz'
+            save(os.path.join(out, file), p)
+            info[s][f'{a} - {b}'] = dict(detectors=[a, b], file=file, n=len(p), channels=chs,
+                                         dropped_no_crossing=dropped)
+            if s == 'test':
+                info[s][f'{a} - {b}']['coincidences'] = int((ing[a] & ing[b]).sum())
     with open(os.path.join(out, 'info.json'), 'w') as f:
         json.dump(info, f, indent=1)
     if figure:
@@ -327,6 +326,7 @@ def run_prepare(path):
     return info
 
 
+SPLIT_NAMES = {'train': 'training', 'val': 'validation', 'test': 'test'}
 NO_CROSSING = 'no crossing of `threshold` on a rising edge: no pulse, pile-up or a clipped record'
 
 
@@ -340,7 +340,7 @@ def summary(info):
               f"{info['in_gate'][d]} in the gate; {info[d]['train']} training, {info[d]['val']} validation singles"
               + (f' ({dropped} left out: {NO_CROSSING})' if dropped else ''))
     for pair, t in info.get('test', {}).items():
-        dropped = t['dropped_no_crossing']
-        print(f"test {pair}: {t['n']} coincidences ({t['coincidences']} with both in their gates"
-              + (f'; {dropped} left out: {NO_CROSSING}' if dropped else '') + ')')
+        dropped = t['dropped_no_crossing'] + info['val'][pair]['dropped_no_crossing']
+        print(f"{pair}: {info['val'][pair]['n']} validation and {t['n']} test coincidences ({t['coincidences']} with "
+              'both in their gates' + (f'; {dropped} left out: {NO_CROSSING}' if dropped else '') + ')')
 

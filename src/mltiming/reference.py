@@ -144,9 +144,18 @@ def plot(results, tofs, path):
     plt.close(fig)
 
 
-def test_set(out, t):
-    """A pair's test coincidences (N, M, 2): its two detectors' channels."""
+def coincidences(out, t):
+    """A pair's test or validation coincidences (N, M, 2), its two detectors' channels: info.json's entry t."""
     return np.load(os.path.join(out, t['file']))['data']
+
+
+def ctr_at(x, ts, chosen):
+    """{'LED': (CTR, error), 'CFD': (CTR, error)} in ps of coincidences x (N, M, 2) at the settings chosen for their
+    pair (`chosen`: reference.json's entry)."""
+    a, b = (np.asarray(x[:, :, k], np.float64) for k in (0, 1))
+    level, cfd = chosen['LED']['setting']['level'], chosen['CFD']['setting']
+    return {'LED': ctr(leading_edge_time(a, ts, level) - leading_edge_time(b, ts, level)),
+            'CFD': ctr(cfd_time(a, cfd['fraction'], cfd['delay_ns'], ts) - cfd_time(b, cfd['fraction'], cfd['delay_ns'], ts))}
 
 
 def reference(out):
@@ -161,7 +170,7 @@ def reference(out):
     results, tofs = {}, {}
     for pair, t in info['test'].items():
         t0 = time.time()
-        x = test_set(out, t)
+        x = coincidences(out, t)
         results[pair], tofs[pair] = reference_pair(np.asarray(x[:, :, 0], np.float64),
                                                    np.asarray(x[:, :, 1], np.float64), ts)
         results[pair]['coincidences'] = len(x)
