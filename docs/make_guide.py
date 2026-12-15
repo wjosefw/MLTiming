@@ -135,7 +135,7 @@ learning_rate: 1.0e-5
 seed: 42
 ctr_every: null               # CTR against epoch every this many epochs (section 8)
 '''),
-      P('The own settings of the model types (' + M('num_neurons') + ', ' + M('moments_order') + ', ' +
+      P('The network settings (' + M('num_neurons') + ', ' + M('moments_order') + ', ' +
         M('normalization_method') + ', ' + M('kan_architecture') + ') go in the same file; ' + M('mltiming config') +
         ' lists them all.')]
 

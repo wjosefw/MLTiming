@@ -25,7 +25,7 @@ from . import prepare as P
 from . import reference as R
 from .analysis import SUB_SAMPLE_CTR, suspicious_ctr
 from .config import load_experiment
-from .data import same_time_step
+from .data import open_events, same_time_step
 
 
 def prepared(exp, cfg):
@@ -222,7 +222,7 @@ def infer_new(exp, cfg, info, data, output, device):
     from .inference import predict
     from .preprocessing import normalize_by_max
     dets = info['detectors']
-    x = P.open_events(data)
+    x = open_events(data)
     P.check_input(x, sorted(set(dets.values())), baseline_samples=cfg.baseline_samples)
     models = load_models(exp, cfg, dets, device)
     times = {d: predict(models[d], normalize_by_max(np.asarray(x[:, :, ch], np.float32)), device=device,

@@ -38,7 +38,7 @@ def test_config_from_yaml(tmp_path):
         load_config(str(path))
     path.write_text('learning_rate: 1e-4\nepochs: "20"\nnum_neurons: 8\n')          # YAML reads 1e-4 as a string
     cfg = load_config(str(path))
-    assert (cfg.learning_rate, cfg.epochs, cfg.setting('num_neurons')) == (1e-4, 20, 8)
+    assert (cfg.learning_rate, cfg.epochs, cfg.num_neurons) == (1e-4, 20, 8)
     for bad, match in (('epochs: 2.5', 'epochs must be a whole number'), ('learning_rate: fast', 'learning_rate must be'),
                        ('num_neurons: many', 'num_neurons must be'), ('model_type: RNN', 'model_type must be one of'),
                        ('epochs: 0', 'epochs must be greater than 0'), ('time_step: -0.2', 'time_step must be greater'),
@@ -208,15 +208,4 @@ def test_training_learns_sub_sample_timing(tmp_path):
 def test_kan_inputs_must_match_the_moments():
     with pytest.raises(ValueError, match = 'kan_architecture starts with 4'):
         train_model(make_pulses(100), make_pulses(50, seed = 1),
-                    Config(time_step = 0.2, epochs = 1, model_type = 'KAN', settings = {'kan_architecture': [4, 5, 1, 1]}))
-
-
-
-def test_a_setting_of_another_model_type_is_ignored_with_a_warning():
-    with pytest.warns(UserWarning, match = 'num_neurons = 64 is ignored'):
-        load_config(None, model_type = 'CNN', num_neurons = 64)
-    import warnings
-    with warnings.catch_warnings():
-        warnings.simplefilter('error')
-        load_config(None, model_type = 'CNN', num_neurons = 16)          # its default: says nothing
-        load_config(None, model_type = 'MLP', num_neurons = 64)
+                    Config(time_step = 0.2, epochs = 1, model_type = 'KAN', kan_architecture = [4, 5, 1, 1]))

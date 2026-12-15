@@ -1,7 +1,7 @@
 """The networks, and the model types that use them.
 
 A model type is a subclass of ModelType named by the config's `model_type`: it says what the network
-reads (the cropped waveform, or the crop's moments), its own settings and how to build it from a checkpoint's metadata.
+reads (the cropped waveform, or the crop's moments) and how to build it from a checkpoint's metadata.
 The four:
 
   CNN      a CNN on the cropped waveform
@@ -25,28 +25,18 @@ class ModelType:
 
       name        its name (the config's model_type)
       features    what the network reads: 'crop', the cropped waveform (before + after samples), or 'moments', the
-                  crop's first `moments_order` moments, normalised by `normalization_method` (settings it must declare)
+                  crop's first `moments_order` moments, normalised by `normalization_method`
       min_points  the shortest crop it takes: train_model adds baseline samples before the crossing to reach it
-      settings    its own config keys and their defaults, stored in the checkpoint metadata
 
-    and implements build(metadata): the torch module, (N, F) features to (N, 1) times. check(cfg) may raise
-    ValueError (or ImportError) on settings it cannot use; load_config calls it.
+    and implements build(metadata): the torch module, (N, F) features to (N, 1) times.
     """
     name = None
     features = 'crop'
     min_points = 1
-    settings = {}
-
-    @classmethod
-    def check(cls, cfg):
-        pass
 
     @classmethod
     def build(cls, metadata):
         raise NotImplementedError
-
-
-MOMENT_SETTINGS = {'moments_order': 3, 'normalization_method': 'min-max'}   # 'min-max' or 'standardization'
 
 
 def window(metadata):
@@ -113,7 +103,6 @@ class CNNType(ModelType):
 class MLPWaveType(ModelType):
     """An MLP on the cropped waveform."""
     name = 'MLPWAVE'
-    settings = {'num_neurons': 16}
 
     @classmethod
     def build(cls, metadata):
@@ -124,22 +113,19 @@ class MLPType(ModelType):
     """An MLP on the crop's moments."""
     name = 'MLP'
     features = 'moments'
-    settings = {'num_neurons': 16, **MOMENT_SETTINGS}
 
     @classmethod
     def build(cls, metadata):
         return MLP(n_inputs = metadata['moments_order'], n_neurons = metadata['num_neurons'])
 
 
-def _kan():
+def kan():
+    """efficient-kan's KAN class; ImportError (with how to install it) if it is not installed."""
     try:
         from efficient_kan import KAN
     except ImportError:
-        try:    # the repository cloned into the working directory
-            from efficient_kan.src.efficient_kan import KAN
-        except ImportError:
-            raise ImportError('KAN models need efficient-kan: pip install git+https://github.com/Blealtan/efficient-kan.git'
-                              ) from None
+        raise ImportError('KAN models need efficient-kan: pip install git+https://github.com/Blealtan/efficient-kan.git'
+                          ) from None
     return KAN
 
 
@@ -147,19 +133,10 @@ class KANType(ModelType):
     """A KAN on the crop's moments (efficient-kan)."""
     name = 'KAN'
     features = 'moments'
-    settings = {'kan_architecture': [3, 5, 1, 1], **MOMENT_SETTINGS}
-
-    @classmethod
-    def check(cls, cfg):
-        order, arch = cfg.setting('moments_order'), cfg.setting('kan_architecture')
-        if arch[0] != order:
-            raise ValueError(f'The KAN reads {order} moments (moments_order), but kan_architecture starts with '
-                             f'{arch[0]} inputs: make them equal.')
-        _kan()
 
     @classmethod
     def build(cls, metadata):
-        return _kan()(metadata['kan_architecture'])
+        return kan()(metadata['kan_architecture'])
 
 
 MODELS = {m.name: m for m in (CNNType, MLPWaveType, MLPType, KANType)}

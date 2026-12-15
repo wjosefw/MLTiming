@@ -29,10 +29,9 @@ class Pairs:
 
       name     its name (the config's `pairs`)
       redraw   True to draw new training pairs every epoch (validation pairs are drawn once)
-      settings its own config keys and their defaults, stored in the checkpoint metadata (read with self.setting)
 
     and, if it needs to, draw() (default: make_pairs of each pulse with itself); fit() if it measures what it needs
-    on the training pulses; check(cfg) (a classmethod) to reject settings before any work is done. The instance holds
+    on the training pulses. The instance holds
     the config (`cfg`, with time_step and threshold), the crop (`before`, `after`, samples around the edge sample),
     `max_delay` (ns), `label` (the model's name, for messages) and `device` (the torch device training runs on). For `mltiming train` to continue a run exactly
     (training.train_model), draws must come from numpy's or torch's global random state, or from generators that
@@ -40,14 +39,6 @@ class Pairs:
     """
     name = None
     redraw = False
-    settings = {}
-
-    @classmethod
-    def check(cls, cfg):
-        pass
-
-    def setting(self, name):
-        return self.cfg.setting(name)
 
     def __init__(self, cfg, before, after, max_delay, label = 'model', device = 'cpu'):
         self.cfg, self.before, self.after, self.max_delay, self.label = cfg, before, after, max_delay, label

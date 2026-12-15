@@ -19,9 +19,10 @@ import numpy as np
 import torch
 
 from . import __version__
-from .config import Config, components, require_time_step
+from .config import Config, check_components, require_time_step
 from .data import check_pulses
-from .models import build_model, count_parameters
+from .models import build_model, count_parameters, model_type
+from .pairs import pair_type
 from .preprocessing import apply_normalization, model_features, moments, normalize, threshold_crossing, window_from_singles
 
 
@@ -156,20 +157,21 @@ def save_checkpoint(model, metadata, path):
 
 def build_metadata(cfg, before, after, max_delay, window = None, params = None, detectors = None):
     """The checkpoint metadata of a model trained with config cfg: what build_model and inference need (model type
-    and its settings, crop, time step, feature normalisation) and how it was trained (the pair generator and
-    its settings). What the pair generator measures (Pairs.fit) is added to it by train_model."""
-    model, pairs = components(cfg)
+    and its settings, crop, time step, feature normalisation) and how it was trained (the pair generator). What the
+    pair generator measures (Pairs.fit) is added to it by train_model."""
     return {
         'mltiming_version': __version__,
         'model_type': cfg.model_type,
-        **cfg.own_settings(model),
+        'num_neurons': cfg.num_neurons,
+        'moments_order': cfg.moments_order,
+        'normalization_method': cfg.normalization_method,
+        'kan_architecture': cfg.kan_architecture,
         'time_step_ns': cfg.time_step,
         'crossing_threshold': cfg.threshold,
         'before_samples': before,
         'after_samples': after,
         'max_delay_ns': max_delay,
         'pairs': cfg.pairs,
-        **cfg.own_settings(pairs),
         'window': 'measured' if window is not None else 'config',
         'baseline_noise': window['noise_sd'] if window is not None else None,
         'normalization_params_min': params[0].tolist() if params is not None else None,
@@ -216,9 +218,8 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     """
     cfg = config or Config()
     require_time_step(cfg)
-    spec, pair_cls = components(cfg)
-    for c in (spec, pair_cls):
-        c.check(cfg)
+    check_components(cfg)
+    pair_cls = pair_type(cfg.pairs)
     figures_dir = os.path.join(output_dir, 'figures') if figures_dir is None else figures_dir
     if cfg.ctr_every is not None and not test_pulses:
         raise ValueError('ctr_every needs test pulses to time (train_model test_pulses)')
@@ -330,7 +331,7 @@ def crop_window(pulses, cfg, name = 'model'):
     where it leaves them unset, measured on the training pulses (preprocessing.window_from_singles); baseline
     samples are added before the crossing if the model type needs a longer crop (min_points). Returns
     (before, after, max_delay, window), window the measurement (None if the config sets all three)."""
-    spec = components(cfg)[0]
+    spec = model_type(cfg.model_type)
     window = None
     if None in (cfg.before_ns, cfg.after_ns, cfg.max_delay_ns):
         window = window_from_singles(pulses, cfg.time_step, cfg.threshold, baseline_samples = cfg.baseline_samples)
@@ -348,9 +349,9 @@ def pair_features(train, val, cfg):
     """What the model type reads from the training and validation pairs (N, F, 2): the pairs themselves ('crop'), or
     their moments normalised by the training pairs' statistics ('moments'). Returns (train, val, params), params the
     normalisation (None for 'crop'), stored in the metadata for inference."""
-    if components(cfg)[0].features == 'crop':
+    if model_type(cfg.model_type).features == 'crop':
         return train, val, None
-    order, method = cfg.setting('moments_order'), cfg.setting('normalization_method')
+    order, method = cfg.moments_order, cfg.normalization_method
     train, params = normalize(moments(train, order = order), method = method)
     return train, apply_normalization(moments(val, order = order), params, method = method), params
 

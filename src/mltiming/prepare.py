@@ -42,7 +42,7 @@ import os
 import numpy as np
 
 from .config import load_experiment
-from .data import detector_channels
+from .data import detector_channels, open_events
 from .preprocessing import normalize_by_max, threshold_crossing
 
 GATE_FWHM = 1.0                   # measured gate width in photopeak FWHM (the past follow-up datasets: 1)
@@ -130,25 +130,6 @@ def measured_gate(e, search=None, gate_fwhm=GATE_FWHM):
 # ----------------------------------------------------------------------------------------------------------------------
 # Dataset description
 # ----------------------------------------------------------------------------------------------------------------------
-def open_events(path):
-    """The events (N, M, C): .npy (memory-mapped, only the events used are read) or .npz (key 'data')."""
-    if path.endswith('.npy'):
-        x = np.load(path, mmap_mode='r')
-    elif path.endswith('.npz'):
-        with np.load(path) as f:
-            if 'data' not in f:
-                raise ValueError(f"{path}: no 'data' array (the events)")
-            x = f['data']
-    else:
-        raise ValueError(f'{path}: the events must be a NumPy array, .npy or .npz (key \'data\'), events x samples x '
-                         'channels; save other formats with numpy first')
-    if x.ndim == 2:
-        x = x[:, :, None]
-    if x.ndim != 3:
-        raise ValueError(f'{path}: expected (N, M, C) events, got {x.shape}')
-    return x
-
-
 def load_dataset(path):
     """The dataset keys of the experiment file at `path`, completed with the defaults (module docstring), with the
     time step, threshold and baseline_samples of its training settings. Returns (cfg, events)."""
@@ -156,7 +137,7 @@ def load_dataset(path):
     cfg = dict(exp, time_step=train.time_step, threshold=train.threshold, baseline_samples=train.baseline_samples)
     x = open_events(cfg['data'])
     nch = x.shape[2]
-    cfg['detectors'] = detector_channels(nch, cfg['detectors'], f"{cfg['data']}: ")     # the channels exist
+    cfg['detectors'] = detector_channels(cfg['detectors'], nch, f"{cfg['data']}: ")     # the channels exist
     for key in ('gate', 'photopeak_search'):
         v = cfg.get(key)
         if v is not None and not isinstance(v, dict):

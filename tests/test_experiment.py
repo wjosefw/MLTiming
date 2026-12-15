@@ -146,17 +146,14 @@ def test_ctr_every_epoch(tmp_path):
 
 
 def test_config_prints_an_experiment_file(tmp_path, capsys):
-    from mltiming.config import Config, declared_settings, load_config
+    from mltiming.config import Config, load_config
     main(['config'])
     path = tmp_path / 'experiment.yaml'
     text = capsys.readouterr().out
     assert '\npairs: null ' in text and 'required' in text.split('\npairs:')[1].split('\n')[0]
     path.write_text(text.replace('\npairs: null ', '\npairs: regular '))     # the one choice the template leaves open
     cfg = load_config(str(path))
-    defaults = Config()
-    assert all(getattr(cfg, k) == getattr(defaults, k) for k in ('pairs', 'threshold', 'model_type', 'epochs',
-                                                                 'learning_rate', 'seed', 'batch_size'))
-    assert cfg.settings == declared_settings()            # every model and pair setting, at its default
+    assert cfg == Config(pairs = 'regular')                 # every training setting, at its default
     text = path.read_text()
     assert all(f'\n{k}:' in text for k in ('data', 'out', 'n_train', 'n_val', 'gate'))
 
