@@ -172,6 +172,20 @@ class A1Draws:
 def plot_a1(x, settings, pairs, labels, before, ts, threshold, name, path, n_pairs=4):
     """What A1 measured on a detector's training pulses x (N, M), on their median edge: the pivot range, the level
     the crop reaches, the stretch and the noise (left); n_pairs pairs of the first draw (right)."""
+    median_edge_figure(
+        x, settings['pivot_lo'], settings['pivot_hi'],
+        f"Pivot range {100 * settings['pivot_lo']:.2f} - {100 * settings['pivot_hi']:.2f} %",
+        [(settings['window_level'], f"Crop end, mean over the delays {100 * settings['window_level']:.1f} %")],
+        f"rise {100 * settings['pivot_lo']:.2f} -> {100 * settings['window_level']:.1f} %: "
+        f"{settings['stretch_info']['median_ns']:.2f} ns, stretched by sd {100 * settings['stretch']:.2f} %"
+        f"\nbaseline noise sd {100 * settings['sd']:.2f} %", pairs, labels, before, ts, threshold,
+        f'{name}: A1 settings', 'A1 pairs of the first draw (member 0 solid, 1 dashed)', path, n_pairs)
+
+
+def median_edge_figure(x, band_lo, band_hi, band_label, lines, text, pairs, labels, before, ts, threshold, title,
+                       pairs_title, path, n_pairs=4):
+    """Left: the median edge of pulses x (N, M) with a band of levels (band_lo .. band_hi), dashed `lines` [(level,
+    label)], the threshold and `text`; right: n_pairs pairs of a draw. Draws no random numbers."""
     from matplotlib.figure import Figure
     x = np.asarray(x[:2000], np.float64)
     edge = crop_pulses(x, threshold, before, 1)[1]
@@ -182,17 +196,14 @@ def plot_a1(x, settings, pairs, labels, before, ts, threshold, name, path, n_pai
     fig = Figure(figsize=(13, 4.5))
     a, b = fig.subplots(1, 2)
     a.plot(k * ts, med, color='k', lw=1.5, label='Median pulse')
-    a.axhspan(settings['pivot_lo'], settings['pivot_hi'], color='C2', alpha=0.3,
-              label=f"Pivot range {100 * settings['pivot_lo']:.2f} - {100 * settings['pivot_hi']:.2f} %")
-    a.axhline(settings['window_level'], color='C1', ls='--', lw=1,
-              label=f"Crop end, mean over the delays {100 * settings['window_level']:.1f} %")
+    a.axhspan(band_lo, band_hi, color='C2', alpha=0.3, label=band_label)
+    for level, label in lines:
+        a.axhline(level, color='C1', ls='--', lw=1, label=label)
     a.axhline(threshold, color='gray', ls=':', lw=1, label=f'Threshold {100 * threshold:g} %')
-    a.text(0.02, 0.97, f"rise {100 * settings['pivot_lo']:.2f} -> {100 * settings['window_level']:.1f} %: "
-                       f"{settings['stretch_info']['median_ns']:.2f} ns, stretched by sd {100 * settings['stretch']:.2f} %"
-                       f"\nbaseline noise sd {100 * settings['sd']:.2f} %", transform=a.transAxes, va='top', fontsize=8)
-    top = min(1.05, 2 * settings['window_level'] + 0.1)
+    a.text(0.02, 0.97, text, transform=a.transAxes, va='top', fontsize=8)
+    top = min(1.05, 2 * max([band_hi, threshold] + [lv for lv, _ in lines]) + 0.1)
     end = k[min(len(k) - 1, int(np.argmax(med > top)) + 2)] if (med > top).any() else k[-1]
-    a.set(xlabel='Time from the edge sample (ns)', ylabel='Fraction of the maximum', title=f'{name}: A1 settings',
+    a.set(xlabel='Time from the edge sample (ns)', ylabel='Fraction of the maximum', title=title,
           ylim=(-0.02, top), xlim=(k[0] * ts, end * ts))
     a.grid(True, alpha=0.3)
     a.legend(fontsize=8, loc='lower right')
@@ -200,8 +211,7 @@ def plot_a1(x, settings, pairs, labels, before, ts, threshold, name, path, n_pai
     for i in range(min(n_pairs, len(pairs))):
         b.plot(t, pairs[i, :, 0], '.-', color=f'C{i}', label=f'd0 - d1 = {labels[i]:.2f} ns')
         b.plot(t, pairs[i, :, 1], '.--', color=f'C{i}')
-    b.set(xlabel='Crop time (ns)', ylabel='Fraction of the maximum',
-          title='A1 pairs of the first draw (member 0 solid, 1 dashed)')
+    b.set(xlabel='Crop time (ns)', ylabel='Fraction of the maximum', title=pairs_title)
     b.grid(True, alpha=0.3)
     b.legend(fontsize=8)
     fig.tight_layout()

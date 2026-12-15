@@ -11,7 +11,7 @@ import yaml
 @dataclass
 class Config:
     time_step: float = None           # sampling step of the data (ns); required
-    pairs: str = 'regular'            # how training pairs are made (mltiming.pairs): regular or A1
+    pairs: str = 'regular'            # how training pairs are made (mltiming.pairs): regular, A1 or splice
     # Crop and pair delays: None (default) measures them on each detector's training pulses
     # (preprocessing.window_from_singles); values (ns) override
     threshold: float = 0.1            # crop reference: crossing of this fraction of the maximum
@@ -158,8 +158,9 @@ def load_experiment(path):
         raw = yaml.safe_load(f) or {}
     where = f'{path}: '
     if raw.get('pairs') is None:
-        raise ValueError(f'{where}`pairs` is required: regular (each pulse paired with itself) or A1 (each copy also '
-                         'with its own rise-time stretch and baseline noise)')
+        raise ValueError(f'{where}`pairs` is required: regular (each pulse paired with itself), A1 (each copy '
+                         'also with its own rise-time stretch and baseline noise) or splice (each copy with the '
+                         "pulse's foot, another pulse's upper edge and its own baseline noise)")
     if not raw.get('detectors'):
         raise ValueError(f'{where}`detectors` is required: the channel of each detector, {{A: 0, B: 1}}')
     cfg = load_config(path)

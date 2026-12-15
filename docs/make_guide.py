@@ -40,8 +40,9 @@ S += [P('1. What it does', 'h1'),
                '<b>Three commands</b>: ' + M('prepare') + ' (the data → each detector\'s training singles and each '
                'pair\'s test coincidences), ' + M('train') + ' (one model per detector), ' + M('infer') +
                ' (the CTR of LED, CFD and the network).',
-               '<b>Regular or A1 pairs.</b> The copy is the pulse itself (regular, the paper\'s), or each copy '
-               'also gets its own rise-time stretch and baseline noise (A1, section 10).',
+               '<b>Regular, A1 or splice pairs.</b> The copy is the pulse itself (regular, the paper\'s), or each '
+               'copy also gets its own rise-time stretch and baseline noise (A1), or keeps the pulse\'s foot and takes '
+               'another pulse\'s upper edge, with its own baseline noise (splice; section 10).',
                '<b>Four networks</b>: a CNN and an MLP on the cropped waveform (' + M('CNN') + ', ' + M('MLPWAVE') +
                '), an MLP and a KAN on its moments (' + M('MLP') + ', ' + M('KAN') + ').']),
       P('The method is described in <i>MLTiming: Pairwise-Constrained Learning for Improving Timing Resolution in '
@@ -115,7 +116,7 @@ data: run.npy                 # the array (N, M, C)
 out: prepared                 # where everything is written
 time_step: 0.2                # sampling step, ns
 detectors: {A: 0, B: 1}       # the channel of each detector
-pairs: regular                # regular or A1: how the training pairs are made
+pairs: regular                # regular, A1 or splice: how the training pairs are made
 
 n_train: 15000                # training coincidences
 n_val: 5000                   # validation coincidences
@@ -195,7 +196,7 @@ S += [P('8. train: the crop, the pairs and the network', 'h1'),
                'the kept epoch marked); ' + M('_val_delays.png') + ' and ' + M('_val_error.png') + ': the predicted '
                'against the true delay differences of the validation pairs; for A1, ' + M('_a1.png') + ': its '
                'measured settings (pivot range, the level the crop reaches, stretch, noise) on the median pulse, and '
-               'pairs of the first draw.',
+               'pairs of the first draw; for splice, ' + M('_splice.png') + ': its junction range and pairs.',
                'With ' + M('ctr_every: 25') + ' (two detectors or more), each pair\'s validation coincidences are timed '
                'every 25 epochs and ' + M('figures/&lt;model_type&gt;_&lt;pairs&gt;_ctr_epochs.png') + ' shows the CTR '
                'against epoch, with LED and CFD on the same coincidences once ' + M('infer') + ' has chosen their '
@@ -255,10 +256,10 @@ mltiming infer experiment.yaml --data new.npy --output times.npz  # and every de
         'crosses the threshold gets NaN.')]
 
 # ----------------------------------------------------------------------------------------------------------------
-S += [P('10. Regular or A1 pairs', 'h1'),
-      P('Both are virtual pairs, made from each detector\'s own singles, chosen with ' + M('pairs') + ', on the same '
+S += [P('10. Regular, A1 or splice pairs', 'h1'),
+      P('All three are virtual pairs, made from each detector\'s own singles, chosen with ' + M('pairs') + ', on the same '
         'prepared data and with the same training settings; '
-        'their models are kept side by side (' + M('CNN_regular_A') + ', ' + M('CNN_A1_A') + ').'),
+        'their models are kept side by side (' + M('CNN_regular_A') + ', ' + M('CNN_A1_A') + ', ' + M('CNN_splice_A') + ').'),
       table([['pairs', 'Each pair member', 'The loss'],
              ['regular', 'the pulse itself, delayed by a random whole number of samples', 'cannot see noise the '
               'network amplifies (both members carry the same noise); trained long, the CTR can turn back up while '
@@ -266,7 +267,11 @@ S += [P('10. Regular or A1 pairs', 'h1'),
              ['A1', 'also its own rise-time stretch about a random pivot on the foot (the label stays exact below '
               'it) and its own segment of real baseline noise; new pairs every epoch', 'charges noise jitter on the '
               'foot and stretch error higher up, as a real coincidence does; on the data tried so far the '
-              'validation loss follows the CTR, so ' + M('patience') + ' is a stopping rule']],
+              'validation loss follows the CTR, so ' + M('patience') + ' is a stopping rule'],
+             ['splice', 'the pulse\'s own foot up to a random junction level, above it the upper edge of another '
+              'pulse with the same slope there; its own segment of real baseline noise; new pairs every epoch',
+              'the label is exact on the foot and the upper edge carries nothing about it, so the crop end matters '
+              'little; noise amplification costs loss, as with A1']],
             [0.1, 0.48, 0.42]),
       P('A1 measures every setting on each detector\'s own training pulses and stores it in the checkpoint: the pivot '
         'range (3 baseline standard deviations to 5 % of the maximum, or to the noise point if that is higher, as '
@@ -314,7 +319,7 @@ S += [P('12. Running times', 'h1'),
 
 S += [H('13. Common problems',
       table([['Message or symptom', 'Cause and fix'],
-             ['`pairs` / `detectors` is required', 'Add ' + M('pairs') + ' (regular or A1) and ' + M('detectors') +
+             ['`pairs` / `detectors` is required', 'Add ' + M('pairs') + ' (regular, A1 or splice) and ' + M('detectors') +
               ' (the channels, section 6) to the experiment file.'],
              ['unknown config key(s): …', 'A misspelt key; the message names it and lists the known ones.'],
              ['the pulses look negative / the baseline is not at zero', 'Flip the sign, subtract each '

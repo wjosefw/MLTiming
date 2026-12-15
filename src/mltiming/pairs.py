@@ -10,6 +10,8 @@ The package's generators (both virtual pairs: made from one detector's singles a
            (preprocessing.make_pairs)
   A1       regular pairs whose members also get their own rise-time stretch and their own baseline noise, redrawn
            every epoch, every setting measured on the training singles (mltiming.a1)
+  splice   regular pairs whose members keep the pulse's foot and take two different real upper edges from other
+           pulses, plus their own baseline noise, redrawn every epoch (mltiming.splice)
 Inference does not depend on how a model was trained.
 """
 import numpy as np
@@ -67,20 +69,45 @@ class RegularPairs(Pairs):
     name = 'regular'
 
 
-class A1Pairs(Pairs):
-    """A1 pairs (mltiming.a1): fit measures the A1 settings on the training pulses; every training draw is a fresh A1
-    draw (torch's global random state, seeded by train_model), the validation pairs one draw of their own (seed + 1).
-    The noise segments come from each split's own pulses."""
-    name = 'A1'
+class Redrawn(Pairs):
+    """Base of the generators that draw new training pairs every epoch from a draws object (a1.A1Draws,
+    splice.SpliceDraws) made once per split: training draws from torch's global random state (seeded by
+    train_model), the validation pairs are one draw of their own (seed + 1). The noise segments come from each split's
+    own pulses. A subclass sets fit (which sets self.measured), figure and draws(pulses, bank)."""
     redraw = True
+
+    def start(self):
+        self.rng = np.random.default_rng(self.cfg.seed)
+        self.draws = {}
+
+    def draw(self, pulses, split = 'train'):
+        import torch
+        from .a1 import noise_bank
+        if split not in self.draws:
+            cfg, x = self.cfg, np.asarray(pulses)
+            bank = noise_bank(x, self.before + self.after, cfg.time_step, cfg.threshold, self.rng,
+                              baseline_samples = cfg.baseline_samples)
+            draws = self.make_draws(x, bank)
+            if draws.dropped:
+                print(f'{self.label}: {draws.dropped} {split} pulses without a foot at every {self.levels} level left '
+                      'out', flush = True)
+            self.draws[split] = draws
+        g = torch.Generator(device = self.device).manual_seed(self.cfg.seed + 1) if split == 'val' else None
+        pairs, labels = self.draws[split](g)
+        return pairs.cpu().numpy(), labels.cpu().numpy()
+
+
+class A1Pairs(Redrawn):
+    """A1 pairs (mltiming.a1): fit measures the A1 settings on the training pulses."""
+    name = 'A1'
+    levels = 'pivot'
 
     def fit(self, train_pulses):
         from .a1 import K_SIGMA, STRETCH_CLAMP, a1_settings
         cfg = self.cfg
         s = self.measured = a1_settings(np.asarray(train_pulses), self.after, self.max_delay, cfg.time_step,
                                         cfg.threshold, baseline_samples = cfg.baseline_samples)
-        self.rng = np.random.default_rng(cfg.seed)
-        self.draws = {}
+        self.start()
         print(f"{self.label}: A1 pivot {100 * s['pivot_lo']:.2f} % ({K_SIGMA:g} x baseline sd) - "
               f"{100 * s['pivot_hi']:.2f} %; stretch {100 * s['stretch']:.2f} % (spread of the rise from "
               f"{100 * s['pivot_lo']:.2f} % to {100 * s['window_level']:.1f} %, where the crop ends on average over the "
@@ -93,22 +120,40 @@ class A1Pairs(Pairs):
         plot_a1(np.asarray(pulses), self.measured, pairs, labels, self.before, self.cfg.time_step, self.cfg.threshold,
                 self.label, f'{prefix}_a1.png')
 
-    def draw(self, pulses, split = 'train'):
-        import torch
-        from .a1 import A1Draws, noise_bank
-        if split not in self.draws:
-            cfg, x = self.cfg, np.asarray(pulses)
-            bank = noise_bank(x, self.before + self.after, cfg.time_step, cfg.threshold, self.rng,
-                              baseline_samples = cfg.baseline_samples)
-            draws = A1Draws(x, self.before, self.after, cfg.time_step, self.max_delay, self.measured, bank,
-                            cfg.threshold, self.device)
-            if draws.dropped:
-                print(f'{self.label}: {draws.dropped} {split} pulses without a foot at every pivot level left out',
-                      flush = True)
-            self.draws[split] = draws
-        g = torch.Generator(device = self.device).manual_seed(self.cfg.seed + 1) if split == 'val' else None
-        pairs, labels = self.draws[split](g)
-        return pairs.cpu().numpy(), labels.cpu().numpy()
+    def make_draws(self, x, bank):
+        from .a1 import A1Draws
+        cfg = self.cfg
+        return A1Draws(x, self.before, self.after, cfg.time_step, self.max_delay, self.measured, bank, cfg.threshold,
+                       self.device)
 
 
-PAIRS = {p.name: p for p in (RegularPairs, A1Pairs)}
+class SplicePairs(Redrawn):
+    """Splice pairs (mltiming.splice): fit measures the junction range on the training pulses; donors come from the
+    pulses of the same split."""
+    name = 'splice'
+    levels = 'junction'
+
+    def fit(self, train_pulses):
+        from .splice import DONOR_SHARE, K_SIGMA, splice_settings
+        cfg = self.cfg
+        s = self.measured = splice_settings(np.asarray(train_pulses), cfg.time_step, cfg.threshold,
+                                            baseline_samples = cfg.baseline_samples)
+        self.start()
+        print(f"{self.label}: splice junction {100 * s['junction_lo']:.2f} % ({K_SIGMA:g} x baseline sd) - "
+              f"{100 * s['junction_hi']:.2f} %; donors within {100 * DONOR_SHARE:.2g} % of the pulses in slope at the "
+              "junction; noise: segments of the detector's own baselines", flush = True)
+        return {'splice': s | {'donor_share': DONOR_SHARE}}
+
+    def figure(self, pulses, pairs, labels, prefix):
+        from .splice import plot_splice
+        plot_splice(np.asarray(pulses), self.measured, pairs, labels, self.before, self.cfg.time_step,
+                    self.cfg.threshold, self.label, f'{prefix}_splice.png')
+
+    def make_draws(self, x, bank):
+        from .splice import SpliceDraws
+        cfg = self.cfg
+        return SpliceDraws(x, self.before, self.after, cfg.time_step, self.max_delay, self.measured, bank,
+                           cfg.threshold, self.device)
+
+
+PAIRS = {p.name: p for p in (RegularPairs, A1Pairs, SplicePairs)}

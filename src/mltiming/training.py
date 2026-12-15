@@ -218,7 +218,7 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     Steps: check_training_pulses, crop_window, the pair generator (fit, draw), pair_features, build_metadata,
     saved_run, train_loop, save_trained, save_run. Saves output_dir/name.pt, name.json and name_state.pt, and
     figures_dir (default output_dir/figures)/name_{crop,loss,val_delays,val_error}.png (and what the pair generator
-    draws, Pairs.figure: name_a1.png for A1).
+    draws, Pairs.figure: name_a1.png for A1, name_splice.png for splice).
     Returns (model, metadata, history), history as train_loop's.
     """
     cfg = config or Config()

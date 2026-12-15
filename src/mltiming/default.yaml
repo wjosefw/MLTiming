@@ -16,6 +16,9 @@ pairs: null               # required: how the training pairs are made
                           #   A1       regular pairs whose members also get their own rise-time stretch and their own
                           #            baseline noise, redrawn every epoch, measured on each detector's singles; needs
                           #            more baseline before the pulses than the crop is long
+                          #   splice   regular pairs whose members keep the pulse's foot up to a random junction level
+                          #            and above it take the upper edges of two different pulses, plus their own
+                          #            baseline noise; redrawn every epoch; same baseline need as A1
                           # Changing it needs no new `mltiming prepare`.
 baseline_samples: null    # samples of baseline at the start of each record, where the noise is measured. Left empty:
                           # the first 40 ns, ending 8 ns before the edge (needs >= 10 samples). How much baseline

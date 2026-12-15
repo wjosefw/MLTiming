@@ -67,7 +67,7 @@ def test_prepare_train_infer(tmp_path, capsys):
 
 def test_every_setting_is_checked_first(tmp_path):
     events(tmp_path)
-    for extra, match in [(dict(model_type='RNN'), 'model_type must be one of'), (dict(pairs='splice'), 'pairs must be one of'),
+    for extra, match in [(dict(model_type='RNN'), 'model_type must be one of'), (dict(pairs='real'), 'pairs must be one of'),
                          (dict(epochz=1), 'unknown config key'), (dict(epochs='many'), 'epochs must be'),
                          (dict(time_step='0.2ns'), 'time_step must be a number'), (dict(detectors=[0, 1]), 'detectors must be'),
                          (dict(n_train=0), 'n_train must be greater than 0'),
