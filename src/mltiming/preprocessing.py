@@ -218,11 +218,8 @@ def window_from_singles(pulses, time_step, threshold = 0.1, n_max = 20000, basel
     edge_sample = np.floor(cross) - cross
     before = int(round(float(np.nanmedian(edge_sample - noise_point)))) + BASELINE_SAMPLES
 
-    levels = np.linspace(0.005, 0.8, 160)                                   # the median edge, level -> time
-    times = np.maximum.accumulate(np.array([np.nanmedian(threshold_crossing(x, f) - cross) for f in levels]))
-    frac = float(np.median(cross - np.floor(cross)))
+    level_at, frac = median_edge(x, cross)
     end = {a: a - 1 - frac for a in range(2, 64)}                           # crop end (samples after the crossing)
-    level_at = lambda s: float(np.interp(s, times, levels))
     after = min(end, key = lambda a: abs(level_at(end[a]) - CROP_END_LEVEL))
     delay_level = max(DELAY_LEVEL, noise_level)
     level_point = float(np.nanmedian(threshold_crossing(x, delay_level) - cross))   # samples, relative to the crossing
@@ -233,6 +230,25 @@ def window_from_singles(pulses, time_step, threshold = 0.1, n_max = 20000, basel
                       'was worse on coarsely sampled data; consider a finer sampling, or set max_delay_ns.')
     return dict(before = before, after = after, max_delay_ns = round(delay_samples * time_step, 9),
                 noise_sd = sd, noise_level = noise_level, end_level = level_at(end[after]), delay_level = delay_level)
+
+
+def median_edge(x, cross):
+    """The median edge of pulses x (N, M) that cross the alignment threshold at `cross` (samples): (level_at, frac),
+    level_at(s) the level (fraction of the maximum) the median edge reaches s samples after the crossing, frac the
+    median fractional part of the crossing (the edge sample is frac before it)."""
+    levels = np.linspace(0.005, 0.8, 160)
+    times = np.maximum.accumulate(np.array([np.nanmedian(threshold_crossing(x, f) - cross) for f in levels]))
+    return (lambda s: float(np.interp(s, times, levels))), float(np.median(cross - np.floor(cross)))
+
+
+def crop_end_level(pulses, after, threshold = 0.1, n_max = 20000):
+    """How far up the edge the undelayed crop of `after` samples from the edge sample ends, on the median edge of
+    max-normalised pulses (N, M): a fraction of the maximum (window_from_singles' end_level for its own crop)."""
+    x = np.asarray(pulses[:n_max], dtype = np.float64)
+    cross = threshold_crossing(x, threshold)
+    x, cross = x[np.isfinite(cross)], cross[np.isfinite(cross)]
+    level_at, frac = median_edge(x, cross)
+    return level_at(after - 1 - frac)
 
 
 def model_features(x, metadata):

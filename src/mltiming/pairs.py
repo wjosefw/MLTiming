@@ -8,8 +8,9 @@ The package's generators (both virtual pairs: made from one detector's singles a
 
   regular  each pulse paired with itself: two copies, each delayed by its own random whole number of samples
            (preprocessing.make_pairs)
-  A1       regular pairs whose members also get their own rise-time stretch and their own baseline noise, redrawn
-           every epoch, every setting measured on the training singles (mltiming.a1)
+  A1       regular pairs whose members also get their own rise time (another training pulse's, above a random pivot
+           on the foot) and their own baseline noise, redrawn every epoch, measured on the training singles
+           (mltiming.a1)
   splice   regular pairs whose members keep the pulse's foot and take two different real upper edges from other
            pulses, plus their own baseline noise, redrawn every epoch (mltiming.splice)
 Inference does not depend on how a model was trained.
@@ -35,16 +36,18 @@ class Pairs:
     and, if it needs to, draw() (default: make_pairs of each pulse with itself); fit() if it measures what it needs
     on the training pulses; figure() if it has something to show. The instance holds
     the config (`cfg`, with time_step and threshold), the crop (`before`, `after`, samples around the edge sample),
-    `max_delay` (ns), `label` (the model's name, for messages) and `device` (the torch device training runs on). For `mltiming train` to continue a run exactly
+    `max_delay` (ns), `label` (the model's name, for messages), `device` (the torch device training runs on) and
+    `window` (what preprocessing.window_from_singles measured on the training pulses, None if the config sets the
+    whole crop). For `mltiming train` to continue a run exactly
     (training.train_model), draws must come from numpy's or torch's global random state, or from generators that
     fit() makes again from the seed.
     """
     name = None
     redraw = False
 
-    def __init__(self, cfg, before, after, max_delay, label = 'model', device = 'cpu'):
+    def __init__(self, cfg, before, after, max_delay, label = 'model', device = 'cpu', window = None):
         self.cfg, self.before, self.after, self.max_delay, self.label = cfg, before, after, max_delay, label
-        self.device = device
+        self.device, self.window = device, window
 
     def fit(self, train_pulses):
         """Measure what the pairs need on the training pulses (N, M). Returns entries for the checkpoint metadata."""
@@ -103,17 +106,21 @@ class A1Pairs(Redrawn):
     levels = 'pivot'
 
     def fit(self, train_pulses):
-        from .a1 import K_SIGMA, STRETCH_CLAMP, a1_settings
-        cfg = self.cfg
-        s = self.measured = a1_settings(np.asarray(train_pulses), self.after, self.max_delay, cfg.time_step,
-                                        cfg.threshold, baseline_samples = cfg.baseline_samples)
+        from .a1 import K_SIGMA, a1_settings
+        from .preprocessing import crop_end_level
+        cfg, w = self.cfg, self.window
+        end = (w['end_level'] if w is not None and w['after'] == self.after else
+               crop_end_level(train_pulses, self.after, cfg.threshold))
+        s = self.measured = a1_settings(train_pulses, end, cfg.time_step, cfg.threshold,
+                                        baseline_samples = cfg.baseline_samples)
         self.start()
+        q = np.percentile(s['ratios'], [0.5, 99.5])
         print(f"{self.label}: A1 pivot {100 * s['pivot_lo']:.2f} % ({K_SIGMA:g} x baseline sd) - "
-              f"{100 * s['pivot_hi']:.2f} %; stretch {100 * s['stretch']:.2f} % (spread of the rise from "
-              f"{100 * s['pivot_lo']:.2f} % to {100 * s['window_level']:.1f} %, where the crop ends on average over the "
-              "delays); noise: segments of the detector's own baselines", flush = True)
-        return {'a1': {k: v for k, v in s.items() if k != 'stretch_info'} | {
-            'stretch_clamp': STRETCH_CLAMP, 'rise_time_ns': s['stretch_info']['median_ns']}}
+              f"{100 * s['pivot_hi']:.2f} %; stretch: the rise-time ratio of a random training pulse (rise from "
+              f"{100 * s['pivot_lo']:.2f} % to {100 * s['end_level']:.1f} %, where the undelayed crop ends: median "
+              f"{s['rise_time_ns']:.2f} ns, spread {100 * s['ratio_spread']:.2f} %, 99 % of the ratios in {q[0]:.3f} - "
+              f"{q[1]:.3f}); noise: segments of the detector's own baselines", flush = True)
+        return {'a1': {k: v for k, v in s.items() if k != 'ratios'} | {'ratio_range_99': q.tolist()}}
 
     def figure(self, pulses, pairs, labels, prefix):
         from .a1 import plot_a1

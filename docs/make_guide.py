@@ -195,7 +195,7 @@ S += [P('8. train: the crop, the pairs and the network', 'h1'),
                'most-delayed pair member reads; ' + M('_loss.png') + ': training and validation loss (with patience, '
                'the kept epoch marked); ' + M('_val_delays.png') + ' and ' + M('_val_error.png') + ': the predicted '
                'against the true delay differences of the validation pairs; for A1, ' + M('_a1.png') + ': its '
-               'measured settings (pivot range, the level the crop reaches, stretch, noise) on the median pulse, and '
+               'measured settings (pivot range, where the undelayed crop ends, the rise time, noise) on the median pulse, and '
                'pairs of the first draw; for splice, ' + M('_splice.png') + ': its junction range and pairs.',
                'With ' + M('ctr_every: 25') + ' (two detectors or more), each pair\'s validation coincidences are timed '
                'every 25 epochs and ' + M('figures/&lt;model_type&gt;_&lt;pairs&gt;_ctr_epochs.png') + ' shows the CTR '
@@ -264,9 +264,9 @@ S += [P('10. Regular, A1 or splice pairs', 'h1'),
              ['regular', 'the pulse itself, delayed by a random whole number of samples', 'cannot see noise the '
               'network amplifies (both members carry the same noise); trained long, the CTR can turn back up while '
               'the loss keeps falling'],
-             ['A1', 'also its own rise-time stretch about a random pivot on the foot (the label stays exact below '
-              'it) and its own segment of real baseline noise; new pairs every epoch', 'charges noise jitter on the '
-              'foot and stretch error higher up, as a real coincidence does; on the data tried so far the '
+             ['A1', 'also its own rise time above a random pivot on the foot, another training pulse\'s (the label '
+              'stays exact below the pivot), and its own segment of real baseline noise; new pairs every epoch',
+              'charges noise jitter on the foot and rise-time error higher up, as a real coincidence does; on the data tried so far the '
               'validation loss follows the CTR, so ' + M('patience') + ' is a stopping rule'],
              ['splice', 'the pulse\'s own foot up to a random junction level, above it the upper edge of another '
               'pulse with the same slope there; its own segment of real baseline noise; new pairs every epoch',
@@ -275,8 +275,9 @@ S += [P('10. Regular, A1 or splice pairs', 'h1'),
             [0.1, 0.48, 0.42]),
       P('A1 measures every setting on each detector\'s own training pulses and stores it in the checkpoint: the pivot '
         'range (3 baseline standard deviations to 5 % of the maximum, or to the noise point if that is higher, as '
-        'for the delays), the stretch (the spread of the rise time over '
-        'the part of the edge the crop sees) and the noise segments (the 5 % noisiest baselines left out). It needs '
+        'for the delays), the rise times (each training pulse\'s from the lowest pivot to where the undelayed crop '
+        'ends, about 30 %, over their median: a member is stretched by the ratio of a pulse drawn at random) and '
+        'the noise segments (the 5 % noisiest baselines left out). It needs '
         'more baseline before the pulses than the crop is long.')]
 
 S += [H('11. From Python', code('''
@@ -308,10 +309,10 @@ print(f'CTR {1000 * fit.fwhm:.1f} ps')
 S += [P('12. Running times', 'h1'),
       table([['Run', 'Time'],
              ['Synthetic example, CPU: prepare (40,000 events)', 'about 2 s'],
-             ['Synthetic example, CPU: train (2 detectors × 3,000 singles, 40 epochs)', 'about 35 s'],
+             ['Synthetic example, CPU: train (2 detectors × 3,000 singles, 40 epochs)', 'about 18 s'],
              ['Synthetic example, CPU: infer (LED / CFD scans and the networks)', 'about 13 s'],
-             ['Paper data, GPU: train one CNN (500 epochs)', '10–12 min per detector'],
-             ['DRS4 data, CPU: train one CNN (15,000 singles, 100 epochs)', 'about 4 min per detector'],
+             ['DRS4 data, GPU: train one CNN (15,000 singles, 1,000 epochs, A1)', 'about 8 min per detector'],
+             ['DRS4 data, CPU: train one CNN (15,000 singles, 100 epochs)', 'under 2 min per detector'],
              ['DRS4 data, CPU: infer (18,000 test coincidences)', 'about 5 min, nearly all the LED / CFD reference']],
             [0.7, 0.3]),
       P(M('infer') + ' computes the LED and CFD reference again every time it runs, though it depends only on the '

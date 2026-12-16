@@ -1,13 +1,13 @@
-"""A1 pairs: regular pairs whose two members each get their own rise-time stretch and their own real baseline noise,
-so the pair loss charges what a real coincidence charges (pairs.A1Pairs, `pairs: A1`).
+"""A1 pairs: regular pairs whose two members each get their own rise time and their own real baseline noise, so the
+pair loss charges what a real coincidence charges (pairs.A1Pairs, `pairs: A1`).
 
 A pair is two members made from one training pulse, redrawn every epoch. Each member
   - is delayed by its own random whole number of samples, uniform in 0 .. max delay (as regular pairs);
   - has its rise stretched about its own random pivot on the foot of the edge: below the pivot the pulse is untouched,
-    so the label (the difference of the two delays) is exact for the foot; above it time runs 1 / s slower, with
-    s = 1 + stretch * N(0, 1), clamped to STRETCH_CLAMP;
+    so the label (the difference of the two delays) is exact for the foot; above it time runs s times slower, s the
+    rise-time ratio of another training pulse, drawn at random (its rise time over the median one);
   - gets its own baseline segment, cut from the detector's own records.
-Reading the foot costs noise jitter and reading higher costs stretch error, so the pair loss pushes the net to a low
+Reading the foot costs noise jitter and reading higher costs rise-time error, so the pair loss pushes the net to a low
 level in between, as a real coincidence does. Independent noise in the two members also makes amplifying the noise
 cost loss, which regular pairs cannot see (both members carry the same noise); on the data tried so far the
 validation loss then follows the timing, and long training does not turn the CTR back up.
@@ -16,8 +16,9 @@ Every setting is measured on the detector's own training singles (a1_settings):
   pivot range   lowest: K x baseline sd (preprocessing.NOISE_SIGMAS, K = 3); highest: DELAY_LEVEL (5 %, the timing
                 level where the most-delayed copy's view of the edge ends) or the lowest, if that is higher (the
                 max-delay rule, window_from_singles); drawn uniformly per member and epoch
-  stretch       robust relative spread of the rise time from the lowest pivot to the level the crop reaches
-                (visible_stretch, raw)
+  rise times    each training pulse's rise time from the lowest pivot to the level where the undelayed crop ends
+                (preprocessing.crop_end_level, about 30 % with the measured crop), over their median: the stretch
+                factors s are drawn from these ratios
   noise         segments of each record's baseline (preprocessing.baseline_end), the NOISY_BASELINES-th percentile
                 noisiest baselines left out (pile-up); the baseline must be longer than the crop
   window        the package's (window_from_singles, or the config's)
@@ -25,10 +26,8 @@ Every setting is measured on the detector's own training singles (a1_settings):
 import numpy as np
 import torch
 
-from .preprocessing import DELAY_LEVEL, NOISE_SIGMAS as K_SIGMA, baseline_end, baseline_noise, crop_pulses, threshold_crossing
+from .preprocessing import DELAY_LEVEL, NOISE_SIGMAS as K_SIGMA, baseline_end, baseline_noise, crop_pulses
 
-STRETCH_CLAMP = (0.8, 1.2)     # stretch factors are clamped to this range
-PIVOT_GRID = 9                 # pivot crossings are interpolated between this many levels
 NOISY_BASELINES = 95           # percentile: baselines above it are left out of the noise bank
 
 
@@ -50,48 +49,20 @@ def crossing(y, f, ts):
     return np.where(good, ts * (i + (th - lo) / np.where(good, hi - lo, 1)), np.nan)
 
 
-def window_level(x, after, delay, ts, threshold=0.1):
-    """Edge level the crop reaches: median edge at the mean time visible after the alignment crossing (`threshold`,
-    anchor rule as the crops), over pair members with whole-sample delays uniform in [0, delay] ns.
-    Returns (level, visible time in ns)."""
-    c = threshold_crossing(x, threshold)
-    ok = np.isfinite(c)
-    x, c = x[ok], c[ok]
-    n_ = np.arange(len(x))
-    f10 = c - np.floor(c)
-    et = np.arange(0, 6, 0.01)                                    # ns after the alignment crossing
-    pos = c[:, None] + et[None] / ts
-    k = np.floor(pos).astype(int)
-    amp = np.median(x[n_[:, None], k] * (1 - (pos - k)) + x[n_[:, None], k + 1] * (pos - k), 0)
-    D = np.rint(np.random.default_rng(0).uniform(0, delay, (20, len(f10))) / ts)
-    vis = ts * float(np.mean(np.clip(after - 1 - f10 - D, 0, None)))
-    return float(np.interp(vis, et, amp)), vis
-
-
-def visible_stretch(x, lo, hi, sd, ts):
-    """Robust relative spread of the rise time lo -> hi (fractions of the maximum): raw, and with the baseline-noise
-    jitter of both crossings removed (reference only). Returns a dict."""
-    lv = np.linspace(lo * 0.8, hi * 1.2, 41)                      # median-edge slope at both ends
-    tm = np.array([np.nanmedian(crossing(x, f, ts)) for f in lv])
-    sl = np.gradient(lv, tm)
-    s_lo, s_hi = np.interp(lo, lv, sl), np.interp(hi, lv, sl)
-    rt = crossing(x, hi, ts) - crossing(x, lo, ts)
+def a1_settings(x, end_level, ts, threshold=0.1, k_sigma=K_SIGMA, baseline_samples=None):
+    """Every singles-derived A1 setting of one detector's training pulses x (N, M), max-normalised, for a crop whose
+    undelayed end reaches `end_level` (preprocessing.crop_end_level): sd (baseline noise), pivot_lo, pivot_hi,
+    end_level, rise_time_ns (the median rise pivot_lo -> end_level), ratios (each pulse's rise time over the median)
+    and ratio_spread (their robust spread, for reference)."""
+    x = np.asarray(x, dtype=np.float64)
+    sd = baseline_noise(x, ts, threshold, baseline_samples)
+    lo, end = k_sigma * sd, end_level
+    rt = crossing(x, end, ts) - crossing(x, lo, ts)
     rt = rt[np.isfinite(rt)]
     med = float(np.median(rt))
-    rob = 1.4826 * float(np.median(np.abs(rt - med)))
-    var_n = sd ** 2 / s_lo ** 2 + sd ** 2 / s_hi ** 2
-    return dict(lo=lo, hi=hi, median_ns=med, raw=rob / med, noise_ns=float(np.sqrt(var_n)),
-                corrected=float(np.sqrt(max(rob ** 2 - var_n, 0))) / med, n=int(len(rt)))
-
-
-def a1_settings(x, after, delay, ts, threshold=0.1, k_sigma=K_SIGMA, baseline_samples=None):
-    """Every singles-derived A1 setting of one detector's training pulses x (N, M), max-normalised, for a crop of
-    `after` samples from the edge sample and delays up to `delay` ns."""
-    sd = baseline_noise(x, ts, threshold, baseline_samples)
-    hi, vis = window_level(x, after, delay, ts, threshold)
-    st = visible_stretch(x, k_sigma * sd, hi, sd, ts)
-    return dict(sd=sd, pivot_lo=k_sigma * sd, pivot_hi=max(DELAY_LEVEL, k_sigma * sd), window_level=hi, visible_ns=vis,
-                stretch=st['raw'], stretch_info=st)
+    ratios = rt / med
+    return dict(sd=sd, pivot_lo=lo, pivot_hi=max(DELAY_LEVEL, lo), end_level=end, rise_time_ns=med, ratios=ratios,
+                ratio_spread=1.4826 * float(np.median(np.abs(ratios - 1))))
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -128,25 +99,30 @@ class A1Draws:
     Draws from torch's random state (the global one, or `generator`)."""
 
     def __init__(self, x, before, after, ts, max_delay, settings, bank, threshold=0.1, device='cpu'):
+        x = np.asarray(x, dtype=np.float32)
         _, edge = crop_pulses(x, threshold, before, after)
-        levels = np.linspace(settings['pivot_lo'], settings['pivot_hi'], PIVOT_GRID)
-        grid = np.stack([foot_time(x, lv) for lv in levels], 1)
-        keep = np.isfinite(grid).all(1)                           # pulses with a foot at every pivot level
-        t = lambda v: torch.tensor(v[keep], device=device, dtype=torch.float32)
-        self.raw, self.start, self.grid = t(np.asarray(x, dtype=np.float32)), t(edge - before), t(grid)
+        self.lo, self.hi = settings['pivot_lo'], settings['pivot_hi']
+        keep = np.isfinite(foot_time(x, self.lo)) & np.isfinite(foot_time(x, self.hi))   # a foot at every pivot level
+        x, edge = x[keep], edge[keep]
+        t = lambda v, dtype: torch.as_tensor(v, device=device, dtype=dtype)
+        self.raw, self.start, self.peak = t(x, torch.float32), t(edge - before, torch.float32), t(x.argmax(1), torch.long)
+        self.ratios = t(settings['ratios'], torch.float32)
         self.bank = torch.as_tensor(bank, device=device)
-        self.width, self.ts, self.max_delay, self.stretch = before + after, ts, max_delay, settings['stretch']
+        self.width, self.ts, self.max_delay = before + after, ts, max_delay
         self.dropped, self.device = int((~keep).sum()), device
 
     def __len__(self):
         return self.raw.shape[0]
 
-    def pivot(self, n, generator=None):
-        g = torch.rand(n, device=self.device, generator=generator) * (self.grid.shape[1] - 1)
-        k = g.floor().long().clamp(max=self.grid.shape[1] - 2)
-        w = g - k
+    def pivot(self, level):
+        """Each pulse's last upward crossing of its own `level` (N,) before its maximum (samples, fractional)."""
+        x, n = self.raw, len(self)
+        cols = torch.arange(x.shape[1], device=self.device)[None]
+        below = (x < level[:, None]) & (cols < self.peak[:, None])
+        i = (x.shape[1] - 1 - below.flip(1).float().argmax(1)).clamp(max=x.shape[1] - 2)
         r = torch.arange(n, device=self.device)
-        return (self.grid[r, k] * (1 - w) + self.grid[r, k + 1] * w)[:, None]
+        lo, hi = x[r, i], x[r, i + 1]
+        return i + (level - lo) / (hi - lo).clamp(min=1e-9)
 
     def __call__(self, generator=None):
         n, dev = len(self), self.device
@@ -155,9 +131,10 @@ class A1Draws:
         r = torch.arange(n, device=dev)[:, None]
         out = []
         for c in range(2):
-            s = (1 + self.stretch * torch.randn(n, 1, device=dev, generator=generator)).clamp(*STRETCH_CLAMP)
+            s = self.ratios[torch.randint(0, len(self.ratios), (n,), device=dev, generator=generator)][:, None]
             t = self.start[:, None] + j - d[:, c:c + 1] / self.ts
-            p = self.pivot(n, generator)
+            level = self.lo + torch.rand(n, device=dev, generator=generator) * (self.hi - self.lo)
+            p = self.pivot(level)[:, None]
             u = torch.where(t > p, p + (t - p) / s, t)
             i0 = u.floor().long().clamp(0, self.raw.shape[1] - 2)
             f = u - i0
@@ -170,14 +147,14 @@ class A1Draws:
 # Figure
 # ----------------------------------------------------------------------------------------------------------------------
 def plot_a1(x, settings, pairs, labels, before, ts, threshold, name, path, n_pairs=4):
-    """What A1 measured on a detector's training pulses x (N, M), on their median edge: the pivot range, the level
-    the crop reaches, the stretch and the noise (left); n_pairs pairs of the first draw (right)."""
+    """What A1 measured on a detector's training pulses x (N, M), on their median edge: the pivot range, where
+    the undelayed crop ends, the rise-time ratios and the noise (left); n_pairs pairs of the first draw (right)."""
     median_edge_figure(
         x, settings['pivot_lo'], settings['pivot_hi'],
         f"Pivot range {100 * settings['pivot_lo']:.2f} - {100 * settings['pivot_hi']:.2f} %",
-        [(settings['window_level'], f"Crop end, mean over the delays {100 * settings['window_level']:.1f} %")],
-        f"rise {100 * settings['pivot_lo']:.2f} -> {100 * settings['window_level']:.1f} %: "
-        f"{settings['stretch_info']['median_ns']:.2f} ns, stretched by sd {100 * settings['stretch']:.2f} %"
+        [(settings['end_level'], f"Undelayed crop end {100 * settings['end_level']:.1f} %")],
+        f"rise {100 * settings['pivot_lo']:.2f} -> {100 * settings['end_level']:.1f} %: median "
+        f"{settings['rise_time_ns']:.2f} ns; stretch: a random pulse's rise over the median (spread {100 * settings['ratio_spread']:.2f} %)"
         f"\nbaseline noise sd {100 * settings['sd']:.2f} %", pairs, labels, before, ts, threshold,
         f'{name}: A1 settings', 'A1 pairs of the first draw (member 0 solid, 1 dashed)', path, n_pairs)
 

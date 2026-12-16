@@ -33,7 +33,8 @@ def test_train_with_A1_pairs(tmp_path, model_type, monkeypatch):
                                      name='m', output_dir=str(tmp_path), device=torch.device('cpu'))
     saved = json.load(open(tmp_path / 'm.json'))
     assert saved['pairs'] == 'A1' and 0 < saved['a1']['pivot_lo'] < saved['a1']['pivot_hi'] == 0.05
-    assert 0 < saved['a1']['stretch'] < 1
+    assert 0 < saved['a1']['ratio_spread'] < 1 and saved['a1']['ratio_range_99'][0] < 1 < saved['a1']['ratio_range_99'][1]
+    assert 'ratios' not in saved['a1']
     assert len(draws) == 4                                    # train, validation, then a new draw for epochs 2 and 3
     assert not np.array_equal(draws[0], draws[2])
     assert np.isfinite(predict((model, metadata), make_pulses(50, onset=2, seed=3))).all()
@@ -49,10 +50,27 @@ def test_A1_needs_a_baseline_longer_than_the_crop(tmp_path):
 
 def test_A1_pivot_range_ends_at_the_noise_point_if_that_is_higher():
     x = make_pulses(400, onset=2, noise=0.02, seed=1)          # 3 sd = 6 %, above the 5 % timing level
-    s = A1.a1_settings(x, after=5, delay=1.0, ts=0.2)
+    s = A1.a1_settings(x, 0.3, ts=0.2)
     assert s['pivot_lo'] > 0.05 and s['pivot_hi'] == s['pivot_lo']
-    quiet = A1.a1_settings(make_pulses(400, onset=2, seed=1), after=5, delay=1.0, ts=0.2)
+    quiet = A1.a1_settings(make_pulses(400, onset=2, seed=1), 0.3, ts=0.2)
     assert quiet['pivot_lo'] < 0.05 and quiet['pivot_hi'] == 0.05
+
+
+def test_A1_stretches_only_above_the_pivot():
+    """With every rise-time ratio 2 and no noise, a member is the delayed pulse up to its pivot and slower above it."""
+    x = make_pulses(300, onset=2, noise=0.0, seed=1)
+    s = A1.a1_settings(x + np.random.default_rng(0).normal(0, 0.002, x.shape), 0.3, ts=0.2)
+    s['ratios'] = np.array([2.0])
+    before, after = 8, 5
+    draws = A1.A1Draws(x, before, after, 0.2, 0.0, s, np.zeros((10, before + after), np.float32))
+    pairs, labels = draws(torch.Generator().manual_seed(0))
+    assert (labels == 0).all()
+    start = draws.start.long()[:, None] + torch.arange(before + after)[None]
+    plain = draws.raw[torch.arange(len(draws))[:, None], start]
+    foot = plain < s['pivot_lo']
+    assert torch.allclose(pairs[..., 0][foot], plain[foot], atol=1e-6)
+    high = plain > s['pivot_hi'] + 0.05
+    assert high.any() and (pairs[..., 0][high] < plain[high] - 1e-4).all()
 
 
 def test_experiment_with_A1_pairs(tmp_path):
@@ -81,3 +99,12 @@ def test_A1_run_continues_exactly(tmp_path):
     resumed = train_model(x, xv, Config(time_step=0.2, epochs=4, pairs='A1'), output_dir=str(tmp_path / 'two'), **kw)[0]
     for a, b in zip(straight.state_dict().values(), resumed.state_dict().values()):
         assert torch.equal(a, b)
+
+
+def test_crop_end_level_is_the_measured_one():
+    """For the measured crop, the level A1 reads the rise times to is window_from_singles' end_level."""
+    from mltiming.preprocessing import crop_end_level, window_from_singles
+    x = make_pulses(400, onset=2, seed=1)
+    w = window_from_singles(x, 0.2)
+    assert crop_end_level(x, w['after']) == w['end_level']
+    assert crop_end_level(x, w['after'] + 2) > w['end_level']

@@ -41,16 +41,35 @@ def default_device():
     return torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
 
+def pair_outputs(model, inputs):
+    """The model's outputs on both members of pairs (B, F, 2): one forward pass over the 2B members. Returns (B, 1),
+    (B, 1)."""
+    out = model(torch.cat([inputs[..., 0], inputs[..., 1]]))
+    return out[:len(inputs)], out[len(inputs):]
+
+
 def pair_loss(outputs_0, outputs_1, labels):
     """Mean squared error of the predicted time difference of the two pair members against the label."""
     return torch.mean((outputs_0 - outputs_1 - labels) ** 2)
 
 
-def make_loader(inputs, labels, batch_size = 32, shuffle = True):
-    """DataLoader of (inputs, labels[:, None]) as float32 tensors."""
-    dataset = torch.utils.data.TensorDataset(torch.from_numpy(np.asarray(inputs)).float(),
-                                             torch.from_numpy(np.expand_dims(labels, axis = -1)).float())
-    return torch.utils.data.DataLoader(dataset, batch_size = batch_size, shuffle = shuffle)
+class Batches:
+    """Pairs (N, F, 2) and their labels as float32 tensors on `device`, iterated in batches of (inputs, labels (B, 1));
+    shuffled every pass (torch's CPU random generator) if `shuffle`."""
+
+    def __init__(self, inputs, labels, batch_size, shuffle, device):
+        self.inputs = torch.as_tensor(np.asarray(inputs), dtype = torch.float32, device = device)
+        self.labels = torch.as_tensor(np.asarray(labels), dtype = torch.float32, device = device)[:, None]
+        self.n, self.batch_size, self.shuffle = len(self.inputs), batch_size, shuffle
+
+    def __len__(self):
+        return -(-self.n // self.batch_size)
+
+    def __iter__(self):
+        order = (torch.randperm(self.n) if self.shuffle else torch.arange(self.n)).to(self.inputs.device)
+        for i in range(0, self.n, self.batch_size):
+            j = order[i:i + self.batch_size]
+            yield self.inputs[j], self.labels[j]
 
 
 def plot_loss(train_loss, val_loss, path, kept = None):
@@ -71,14 +90,14 @@ def plot_loss(train_loss, val_loss, path, kept = None):
     fig.savefig(path)
 
 
-def train_loop(model, optimizer, train_loader, val_loader, epochs, device = None, loss_plot = None, log_every = 10,
+def train_loop(model, optimizer, train_batches, val_batches, epochs, device = None, loss_plot = None, log_every = 10,
                redraw = None, on_epoch = None, patience = None, start = 0, history = None):
     """
-    Pairwise training of any model of models.build_model. Each batch holds pairs (B, F, 2) and
-    labels (B, 1): the model times each member, the loss compares the difference with the label.
+    Pairwise training of any model of models.build_model. train_batches, val_batches: Batches (on the device) of
+    pairs (B, F, 2) and labels (B, 1): the model times each member, the loss compares the difference with the label.
 
     loss_plot: optional path the loss curves are saved to every log_every epochs. redraw: optional function returning
-    a new training loader, called before every epoch after the first (pairs drawn again every epoch). on_epoch:
+    new training Batches, called before every epoch after the first (pairs drawn again every epoch). on_epoch:
     optional function called with the epoch number (from 1) and whether it is the last, at the end of every epoch,
     the model in eval mode. patience: stop once the validation loss has not reached a new minimum for this many epochs
     (None: run every epoch). start, history: to continue a run, the epochs done and the history it returned (model,
@@ -99,34 +118,32 @@ def train_loop(model, optimizer, train_loader, val_loader, epochs, device = None
         train_loss[:start], val_loss[:start] = history['train_loss'][:start], history['val_loss'][:start]
         best = {'epoch': history['best_epoch'], 'state': history['best_state'],
                 'predictions': history['best_val_predictions']}
-    val_predictions = torch.zeros((len(val_loader.dataset), 2), device = device)
+    val_predictions = torch.zeros((val_batches.n, 2), device = device)
     stopped, epoch = False, start - 1
 
     for epoch in range(start, epochs):
         if redraw is not None and epoch > 0:
-            train_loader = redraw()
+            train_batches = redraw()
         model.train()
-        running = 0.0
-        for inputs, labels in train_loader:
-            inputs, labels = inputs.to(device), labels.to(device)
+        running = torch.zeros((), device = device)
+        for inputs, labels in train_batches:
             optimizer.zero_grad(set_to_none = True)
-            loss = pair_loss(model(inputs[..., 0]), model(inputs[..., 1]), labels)
+            loss = pair_loss(*pair_outputs(model, inputs), labels)
             loss.backward()
             optimizer.step()
-            running += loss.item()
-        train_loss[epoch] = running / max(1, len(train_loader))
+            running += loss.detach()
+        train_loss[epoch] = running.item() / max(1, len(train_batches))
 
         model.eval()
         with torch.no_grad():
-            running, start_idx = 0.0, 0
-            for inputs, labels in val_loader:
-                inputs, labels = inputs.to(device), labels.to(device)
-                v0, v1 = model(inputs[..., 0]), model(inputs[..., 1])
-                running += pair_loss(v0, v1, labels).item()
+            running, start_idx = torch.zeros((), device = device), 0
+            for inputs, labels in val_batches:
+                v0, v1 = pair_outputs(model, inputs)
+                running += pair_loss(v0, v1, labels)
                 val_predictions[start_idx:start_idx + len(v0), 0] = v0.squeeze(-1)
                 val_predictions[start_idx:start_idx + len(v0), 1] = v1.squeeze(-1)
                 start_idx += len(v0)
-            val_loss[epoch] = running / max(1, len(val_loader))
+            val_loss[epoch] = running.item() / max(1, len(val_batches))
         if best['epoch'] == 0 or val_loss[epoch] < val_loss[best['epoch'] - 1]:
             best = {'epoch': epoch + 1, 'state': {k: v.detach().cpu().clone() for k, v in model.state_dict().items()},
                     'predictions': val_predictions.cpu().numpy()}
@@ -234,7 +251,7 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
 
     # Pairs (pairs.py): measured on the training pulses, then drawn for training and validation
     device = device or default_device()
-    generator = pair_cls(cfg, before, after, max_delay, name, device)
+    generator = pair_cls(cfg, before, after, max_delay, name, device, window)
     extra = generator.fit(train_pulses)
     train, y_train = generator.draw(train_pulses, 'train')
     val, y_val = generator.draw(val_pulses, 'val')
@@ -251,15 +268,15 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
     metadata = build_metadata(cfg, before, after, max_delay, window, params, detectors)
     metadata.update(extra)
 
-    train_loader = make_loader(train, y_train, batch_size = cfg.batch_size, shuffle = True)
-    val_loader = make_loader(val, y_val, batch_size = len(val), shuffle = False)
+    train_batches = Batches(train, y_train, cfg.batch_size, True, device)
+    val_batches = Batches(val, y_val, len(val), False, device)
     model = build_model(metadata).to(device)
     print(f'{cfg.model_type}: {count_parameters(model)} parameters')
-    optimizer = torch.optim.AdamW(model.parameters(), lr = cfg.learning_rate)
+    optimizer = torch.optim.AdamW(model.parameters(), lr = cfg.learning_rate, fused = True)
 
     def redraw():
         pairs, labels = generator.draw(train_pulses, 'train')
-        return make_loader(model_features(pairs, metadata), labels, batch_size = cfg.batch_size, shuffle = True)
+        return Batches(model_features(pairs, metadata), labels, cfg.batch_size, True, device)
     state_path = os.path.join(output_dir, f'{name}_state.pt')
     times_path = os.path.join(output_dir, f'{name}_ctr_times.npz')
     run = run_identity(cfg, detectors, train_pulses, val_pulses)
@@ -270,7 +287,7 @@ def train_model(train_pulses, val_pulses, config = None, name = 'model', output_
         model.load_state_dict(saved['model'])
         optimizer.load_state_dict(saved['optimizer'])
         set_random_state(saved['random'])
-    history = train_loop(model, optimizer, train_loader, val_loader, cfg.epochs, device = device,
+    history = train_loop(model, optimizer, train_batches, val_batches, cfg.epochs, device = device,
                          loss_plot = os.path.join(figures_dir, f'{name}_loss.png'), log_every = log_every,
                          redraw = redraw if generator.redraw else None, on_epoch = on_epoch, patience = cfg.patience,
                          start = saved['epoch'] if saved else 0, history = saved['history'] if saved else None)
